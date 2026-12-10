@@ -308,11 +308,17 @@ pub fn encode_get_dialogs(limit: i32) -> Vec<u8> {
     w.into_bytes()
 }
 
-pub fn encode_get_history(kind: &str, id: i64, access_hash: i64, limit: i32) -> Vec<u8> {
+pub fn encode_get_history_offset(
+    kind: &str,
+    id: i64,
+    access_hash: i64,
+    offset_id: i32,
+    limit: i32,
+) -> Vec<u8> {
     let mut w = TlWriter::new();
     w.write_i32(TL_MESSAGES_GET_HISTORY);
     write_input_peer(&mut w, kind, id, access_hash);
-    w.write_i32(0); // offset_id
+    w.write_i32(offset_id); // offset_id
     w.write_i32(0); // offset_date
     w.write_i32(0); // add_offset
     w.write_i32(limit);
@@ -320,6 +326,10 @@ pub fn encode_get_history(kind: &str, id: i64, access_hash: i64, limit: i32) -> 
     w.write_i32(0); // min_id
     w.write_i64(0); // hash
     w.into_bytes()
+}
+
+pub fn encode_get_history(kind: &str, id: i64, access_hash: i64, limit: i32) -> Vec<u8> {
+    encode_get_history_offset(kind, id, access_hash, 0, limit)
 }
 
 pub fn encode_send_message(kind: &str, id: i64, access_hash: i64, message: &str, random_id: i64) -> Vec<u8> {

@@ -1,8 +1,8 @@
 use crate::eitaa_tl::{
     decode_response, decode_upload_file_bytes, encode_auth_send_code, encode_auth_sign_in,
-    encode_get_dialogs, encode_get_history, encode_refresh_token, encode_send_message,
-    encode_upload_get_avatar, encode_upload_get_document, encode_upload_get_photo,
-    scan_tl_entities_and_messages, wrap_eitaa_object, EitaaTlResponse,
+    encode_get_dialogs, encode_get_history, encode_get_history_offset, encode_refresh_token,
+    encode_send_message, encode_upload_get_avatar, encode_upload_get_document,
+    encode_upload_get_photo, scan_tl_entities_and_messages, wrap_eitaa_object, EitaaTlResponse,
 };
 use crate::privacy::PrivacyFirewall;
 use crate::storage::{self, StoredSession};
@@ -448,10 +448,134 @@ impl EitaaEngine {
             .collect();
 
         let mut dialogs = self.dialogs.lock().await;
+        let mut final_messages = messages.clone();
         if let Some(chat) = dialogs.iter_mut().find(|d| d.id == chat_id) {
-            chat.messages = messages.clone();
+            if !chat.messages.is_empty() {
+                let newer_ids: std::collections::HashSet<String> =
+                    messages.iter().map(|m| m.id.clone()).collect();
+                let mut merged: Vec<ChatMessage> = chat
+                    .messages
+                    .iter()
+                    .filter(|m| !newer_ids.contains(&m.id))
+                    .cloned()
+                    .collect();
+                merged.extend(messages);
+                final_messages = merged;
+            }
+            chat.messages = final_messages.clone();
         }
-        Ok(messages)
+        Ok(final_messages)
+    }
+
+    pub async fn load_older_messages(&self, chat_id: &str) -> Result<Vec<ChatMessage>, String> {
+        let mode = self.session.lock().await.mode.clone();
+        let existing = {
+            let dialogs = self.dialogs.lock().await;
+            dialogs
+                .iter()
+                .find(|d| d.id == chat_id)
+                .map(|d| d.messages.clone())
+                .unwrap_or_default()
+        };
+        if mode != "user" || !chat_id.contains(':') || existing.is_empty() {
+            return Ok(existing);
+        }
+
+        let offset_id = existing[0].id.parse::<i32>().unwrap_or(0);
+        if offset_id <= 1 {
+            return Ok(existing);
+        }
+
+        let (kind, id, access_hash) = parse_tl_peer(chat_id)?;
+        let resp_bytes = self
+            .post_tl(
+                "messages.getHistory",
+                encode_get_history_offset(&kind, id, access_hash, offset_id, 50),
+            )
+            .await?;
+        let (peers, parsed_msgs) = scan_tl_entities_and_messages(&resp_bytes);
+        let mut ordered = parsed_msgs;
+        if ordered.iter().any(|m| m.date > 0) {
+            ordered.sort_by_key(|m| (m.date, m.id));
+        } else {
+            ordered.reverse();
+        }
+
+        let older_batch: Vec<ChatMessage> = ordered
+            .into_iter()
+            .map(|m| {
+                let sender = if m.out {
+                    "شما".to_string()
+                } else {
+                    peers
+                        .get(&("user".to_string(), m.sender_id))
+                        .map(|p| p.title.clone())
+                        .unwrap_or_else(|| "کاربر".to_string())
+                };
+                let is_voice = m.media.as_ref().map(|x| x.kind == "voice").unwrap_or(false);
+                let voice_duration = if is_voice {
+                    m.media
+                        .as_ref()
+                        .and_then(|x| x.duration_secs)
+                        .filter(|&s| s > 0)
+                        .map(|s| format!("{}:{:02}", s / 60, s % 60))
+                } else {
+                    None
+                };
+                let media = m.media.map(|med| {
+                    let prefix = if med.kind == "photo" { "photo" } else { "doc" };
+                    MediaAttachment {
+                        kind: med.kind,
+                        file_id: format!("{prefix}:{}", med.id),
+                        access_hash: med.access_hash.to_string(),
+                        storage_version: Some(med.dc_id),
+                        file_ref_b64: med.file_ref_b64,
+                        thumb_size: med.thumb_size,
+                        file_size: med.size,
+                        file_name: med.file_name,
+                        mime_type: med.mime_type,
+                        thumb_data_url: med.thumb_data_url,
+                        duration_secs: med.duration_secs,
+                    }
+                });
+                let text = match m.fwd_from_name {
+                    Some(ref fname) if !m.text.is_empty() => {
+                        format!("↪ هدایت‌شده از {fname}:\n{}", m.text)
+                    }
+                    Some(ref fname) => format!("↪ هدایت‌شده از {fname}"),
+                    None => m.text,
+                };
+                ChatMessage {
+                    id: m.id.to_string(),
+                    sender,
+                    text,
+                    time: format_unix_time(m.date as i64),
+                    outgoing: m.out,
+                    status: "read".to_string(),
+                    reply_to: m.reply_to_msg_id.map(|rid| format!("پاسخ به #{rid}")),
+                    reactions: vec![],
+                    views: m.views.map(|v| v.to_string()),
+                    is_voice,
+                    voice_duration,
+                    media,
+                }
+            })
+            .collect();
+
+        let older_ids: std::collections::HashSet<String> =
+            older_batch.iter().map(|m| m.id.clone()).collect();
+        let mut combined = older_batch;
+        for m in existing {
+            if !older_ids.contains(&m.id) {
+                combined.push(m);
+            }
+        }
+
+        let mut dialogs = self.dialogs.lock().await;
+        if let Some(chat) = dialogs.iter_mut().find(|d| d.id == chat_id) {
+            chat.messages = combined.clone();
+        }
+        Ok(combined)
     }
 
     pub async fn connect_eitaayar(&self, token: &str, channel_id: &str) -> Result<AuthStepResponse, String> {
@@ -692,13 +816,7 @@ impl EitaaEngine {
                 32 * 1024 * 1024,
             )
             .await?;
-        let final_mime = if detected != "application/octet-stream" {
-            detected
-        } else if !mime_hint.is_empty() {
-            mime_hint.to_string()
-        } else {
-            "application/octet-stream".to_string()
-        };
+        let final_mime = resolve_playable_mime(&detected, mime_hint);
         Ok(MediaPayload {
             data_url: format!("data:{final_mime};base64,{}", B64.encode(&bytes)),
             mime_type: final_mime,
@@ -844,6 +962,24 @@ impl EitaaEngine {
     }
 }
 
+fn resolve_playable_mime(detected: &str, hint: &str) -> String {
+    let hint_l = hint.trim().to_ascii_lowercase();
+    if detected != "application/octet-stream" {
+        if detected == "video/mp4" && hint_l.starts_with("audio/") {
+            return "audio/mp4".to_string();
+        }
+        if detected == "video/webm" && (hint_l.starts_with("audio/") || hint_l.contains("opus") || hint_l.contains("voice")) {
+            return "audio/webm".to_string();
+        }
+        return detected.to_string();
+    }
+    match hint_l.as_str() {
+        "audio/opus" | "opus" | "voice" | "application/ogg" => "audio/ogg".to_string(),
+        "" => "application/octet-stream".to_string(),
+        _ => hint.trim().to_string(),
+    }
+}
+
 fn detect_mime(bytes: &[u8]) -> String {
     if bytes.starts_with(b"\xFF\xD8\xFF") {
         "image/jpeg".to_string()
@@ -851,6 +987,8 @@ fn detect_mime(bytes: &[u8]) -> String {
         "image/png".to_string()
     } else if bytes.len() >= 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
         "image/webp".to_string()
+    } else if bytes.len() >= 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WAVE" {
+        "audio/wav".to_string()
     } else if bytes.starts_with(b"GIF8") {
         "image/gif".to_string()
     } else if bytes.len() >= 12 && &bytes[4..8] == b"ftyp" {
@@ -859,6 +997,8 @@ fn detect_mime(bytes: &[u8]) -> String {
         "video/webm".to_string()
     } else if bytes.starts_with(b"OggS") {
         "audio/ogg".to_string()
+    } else if bytes.starts_with(b"fLaC") {
+        "audio/flac".to_string()
     } else if bytes.starts_with(b"ID3") || (bytes.len() >= 2 && bytes[0] == 0xFF && (bytes[1] & 0xE0) == 0xE0) {
         "audio/mpeg".to_string()
     } else if bytes.starts_with(b"%PDF") {

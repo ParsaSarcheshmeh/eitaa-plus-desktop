@@ -42,6 +42,7 @@ pub fn run() {
             commands::enter_preview_mode,
             commands::get_dialogs,
             commands::get_chat_history,
+            commands::load_more_messages,
             commands::send_chat_message,
             commands::fetch_eitaa_media,
             commands::save_eitaa_file,
