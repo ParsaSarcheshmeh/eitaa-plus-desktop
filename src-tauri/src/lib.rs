@@ -24,7 +24,12 @@ pub fn run() {
         .manage(AppState { engine })
         .setup(|app| {
             use tauri::Manager;
+            storage::init_mobile_dirs(
+                app.path().app_data_dir().ok(),
+                app.path().app_cache_dir().ok(),
+            );
             if let Some(win) = app.get_webview_window("main") {
+                #[cfg(desktop)]
                 if let Ok(icon) = tauri::image::Image::from_bytes(include_bytes!("../icons/128x128.png")) {
                     let _ = win.set_icon(icon);
                 }
@@ -65,6 +70,8 @@ pub fn run() {
             commands::start_eitaa_group_call,
             commands::get_eitaa_call_logs,
             commands::open_eitaa_web_window,
+            commands::get_platform_info,
+            commands::set_content_protection,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Eitaa Client");

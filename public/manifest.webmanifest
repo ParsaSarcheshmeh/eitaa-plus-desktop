@@ -1,0 +1,12 @@
+{
+  "name": "Eitaa Client — Privacy Messenger",
+  "short_name": "Eitaa Privacy",
+  "description": "Zero-telemetry native desktop & mobile client for Eitaa with Living UI, EXIF stripper, and Anti-Delete Vault.",
+  "start_url": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#141211",
+  "theme_color": "#ff7634",
+  "dir": "rtl",
+  "lang": "fa"
+}
