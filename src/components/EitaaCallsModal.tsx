@@ -188,19 +188,17 @@ export function EitaaCallsModal({
             )}
 
             <form
+              className="call-join-form"
               onSubmit={(e) => {
                 e.preventDefault();
                 void handleOpenEitaaWeb(liveUrl);
               }}
-              style={{ display: 'flex', gap: 8 }}
             >
               <input
-                className="modal-input"
                 dir="ltr"
                 value={liveUrl}
                 onChange={(e) => setLiveUrl(e.target.value)}
                 placeholder="https://web.eitaa.com/... (لینک لایو یا تماس ایتا)"
-                style={{ flex: 1 }}
               />
               <button className="call-mini-btn primary" type="submit">
                 <ExternalLink size={14} /> ورود
