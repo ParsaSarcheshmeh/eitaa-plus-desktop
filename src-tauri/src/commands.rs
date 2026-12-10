@@ -417,6 +417,47 @@ pub async fn get_eitaa_call_logs(
     Ok(state.engine.get_call_logs().await)
 }
 
+/// Configure Linux WebKitGTK settings so WebRTC (`RTCPeerConnection`, `navigator.mediaDevices`,
+/// and custom `tauri://` secure context) works reliably inside desktop windows.
+pub fn configure_webview_webrtc(win: &tauri::WebviewWindow) {
+    let _ = win.with_webview(|webview| {
+        #[cfg(target_os = "linux")]
+        {
+            use webkit2gtk::{
+                glib::prelude::*, PermissionRequestExt, SecurityManagerExt, SettingsExt,
+                UserMediaPermissionRequest, WebContextExt, WebViewExt,
+            };
+            let wv = webview.inner();
+            if let Some(settings) = WebViewExt::settings(&wv) {
+                settings.set_enable_webrtc(true);
+                settings.set_enable_media_stream(true);
+                settings.set_enable_mediasource(true);
+                settings.set_media_playback_requires_user_gesture(false);
+                settings.set_user_agent(Some(
+                    "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.6 Safari/605.1.15",
+                ));
+            }
+            if let Some(ctx) = wv.context() {
+                if let Some(sec) = ctx.security_manager() {
+                    sec.register_uri_scheme_as_secure("tauri");
+                    sec.register_uri_scheme_as_secure("asset");
+                }
+            }
+            wv.connect_permission_request(|_wv, req| {
+                if req.is::<UserMediaPermissionRequest>() {
+                    req.allow();
+                    return true;
+                }
+                false
+            });
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            let _ = webview;
+        }
+    });
+}
+
 #[tauri::command]
 pub async fn open_eitaa_web_window(
     app: AppHandle,
@@ -432,11 +473,12 @@ pub async fn open_eitaa_web_window(
     if let Some(existing) = app.get_webview_window("eitaa-live") {
         let _ = existing.destroy();
     }
-    tauri::WebviewWindowBuilder::new(&app, "eitaa-live", tauri::WebviewUrl::External(checked))
+    let win = tauri::WebviewWindowBuilder::new(&app, "eitaa-live", tauri::WebviewUrl::External(checked))
         .title("پخش زنده و ایتا وب — Eitaa Live")
         .inner_size(1040.0, 720.0)
         .center()
         .build()
         .map_err(|e| format!("خطا در باز کردن پنجره ایتا: {e}"))?;
+    configure_webview_webrtc(&win);
     Ok(())
 }

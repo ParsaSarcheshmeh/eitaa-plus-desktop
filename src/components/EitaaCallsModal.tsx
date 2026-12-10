@@ -1,6 +1,6 @@
-import { useEffect, useRef, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import {
+  CheckCircle2,
   ExternalLink,
   Mic,
   MicOff,
@@ -8,9 +8,11 @@ import {
   PhoneCall,
   Radio,
   RefreshCw,
+  ShieldAlert,
   Users,
   X,
 } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
 import type { ChatDialog, EitaaCallLogSummary } from '../types';
 
 interface Props {
@@ -32,10 +34,13 @@ export function EitaaCallsModal({
   const [loading, setLoading] = useState(false);
   const [micTesting, setMicTesting] = useState(false);
   const [micLevel, setMicLevel] = useState(0);
+  const [liveUrl, setLiveUrl] = useState('');
 
   const streamRef = useRef<MediaStream | null>(null);
   const ctxRef = useRef<AudioContext | null>(null);
-  const rafRef = useRef<number | null>(null);
+  const rafRef = useRef<number>(0);
+
+  const webRtcReady = typeof RTCPeerConnection !== 'undefined';
 
   const loadLogs = async () => {
     setLoading(true);
@@ -52,21 +57,25 @@ export function EitaaCallsModal({
   useEffect(() => {
     void loadLogs();
     return () => {
-      if (rafRef.current) cancelAnimationFrame(rafRef.current);
+      cancelAnimationFrame(rafRef.current);
       streamRef.current?.getTracks().forEach((t) => t.stop());
       void ctxRef.current?.close().catch(() => {});
     };
   }, []);
 
+  const stopMicTest = () => {
+    cancelAnimationFrame(rafRef.current);
+    streamRef.current?.getTracks().forEach((t) => t.stop());
+    streamRef.current = null;
+    void ctxRef.current?.close().catch(() => {});
+    ctxRef.current = null;
+    setMicTesting(false);
+    setMicLevel(0);
+  };
+
   const toggleMicTest = async () => {
     if (micTesting) {
-      if (rafRef.current) cancelAnimationFrame(rafRef.current);
-      streamRef.current?.getTracks().forEach((t) => t.stop());
-      streamRef.current = null;
-      void ctxRef.current?.close().catch(() => {});
-      ctxRef.current = null;
-      setMicTesting(false);
-      setMicLevel(0);
+      stopMicTest();
       return;
     }
     try {
@@ -78,41 +87,45 @@ export function EitaaCallsModal({
       const analyser = ctx.createAnalyser();
       analyser.fftSize = 256;
       src.connect(analyser);
-      const buf = new Uint8Array(analyser.frequencyBinCount);
+      const data = new Uint8Array(analyser.frequencyBinCount);
       setMicTesting(true);
       const tick = () => {
-        analyser.getByteFrequencyData(buf);
-        const avg = buf.reduce((a, b) => a + b, 0) / Math.max(1, buf.length);
-        setMicLevel(Math.min(100, Math.round((avg / 90) * 100)));
+        analyser.getByteTimeDomainData(data);
+        let peak = 0;
+        for (let i = 0; i < data.length; i++) {
+          const v = Math.abs(data[i] - 128);
+          if (v > peak) peak = v;
+        }
+        setMicLevel(Math.min(100, Math.round((peak / 64) * 100)));
         rafRef.current = requestAnimationFrame(tick);
       };
-      tick();
-    } catch {
-      onToast('میکروفون یافت نشد یا دسترسی آن مسدود است');
+      rafRef.current = requestAnimationFrame(tick);
+    } catch (e) {
+      onToast(`میکروفون در دسترس نیست: ${String(e)}`);
     }
   };
 
-  const handleTryGroupCall = async (chatId: string, title: string) => {
+  const handleRequestCall = async (chatId: string, title: string) => {
     try {
       const msg = await invoke<string>('start_eitaa_group_call', { chatId, title });
       onToast(msg);
-    } catch (err) {
-      onToast(String(err));
+      await loadLogs();
+    } catch (e) {
+      onToast(String(e));
     }
   };
 
-  const handleOpenEitaaWeb = async () => {
+  const handleOpenEitaaWeb = async (customUrl?: string) => {
     try {
-      await invoke('open_eitaa_web_window', { url: 'https://web.eitaa.com' });
-      onToast('پنجره امن ایتا وب / پخش زنده باز شد');
-    } catch (err) {
-      onToast(String(err));
+      const target = (customUrl || liveUrl).trim() || 'https://web.eitaa.com';
+      await invoke('open_eitaa_web_window', { url: target });
+      onToast('پنجره بومی ایتا وب با WebRTC فعال باز شد');
+    } catch (e) {
+      onToast(String(e));
     }
   };
 
-  const groupOrChannels = dialogs.filter(
-    (d) => d.category === 'group' || d.category === 'channel'
-  );
+  const groupChats = dialogs.filter((d) => d.category === 'group' || d.category === 'channel');
 
   return (
     <div className="modal-backdrop" onClick={onClose}>
@@ -123,13 +136,18 @@ export function EitaaCallsModal({
               <Radio size={18} />
             </div>
             <div>
-              <div style={{ fontWeight: 800, fontSize: '0.98rem' }}>تماس‌ها، گفتگوی صوتی و پخش زنده ایتا</div>
+              <div style={{ fontWeight: 800, fontSize: '0.98rem' }}>تماس‌ها و پخش زنده ایتا</div>
               <div style={{ fontSize: '0.73rem', color: 'var(--text-secondary)' }}>
-                مدیریت تماس‌های تاریخچه، پخش زنده کانال‌ها و تست میکروفون
+                مدیریت تماس‌های صوتی، لایو کانال‌ها و تست سخت‌افزار WebRTC
               </div>
             </div>
           </div>
-          <div style={{ display: 'flex', gap: 6 }}>
+
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+            <span className={`call-webrtc-badge ${webRtcReady ? 'ok' : 'warn'}`}>
+              {webRtcReady ? <CheckCircle2 size={13} /> : <ShieldAlert size={13} />}
+              {webRtcReady ? 'WebRTC آماده' : 'WebRTC محدود'}
+            </span>
             <button className="icon-btn" onClick={() => void loadLogs()} title="به‌روزرسانی">
               <RefreshCw size={16} className={loading ? 'spin' : ''} />
             </button>
@@ -143,19 +161,22 @@ export function EitaaCallsModal({
           <div className="call-meet-hero">
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
               <div>
-                <div style={{ fontWeight: 800, fontSize: '0.9rem' }}>پخش زنده و گفتگوی صوتی ایتا</div>
+                <div style={{ fontWeight: 800, fontSize: '0.9rem' }}>ایتا وب و پخش زنده بومی</div>
                 <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)', marginTop: 2 }}>
-                  تست سخت‌افزار صدا یا ورود سریع به پخش زنده در پنجره ایتا وب
+                  باز کردن لایو یا جلسه ایتا در پنجره مجزای دسکتاپ با پشتیبانی کامل WebRTC و میکروفون
                 </div>
               </div>
-              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                <button className="wp-seed-btn" onClick={() => void toggleMicTest()}>
-                  {micTesting ? <MicOff size={15} /> : <Mic size={15} />}
+              <div style={{ display: 'flex', gap: 8 }}>
+                <button
+                  className={`call-mini-btn ${micTesting ? 'primary' : ''}`}
+                  onClick={() => void toggleMicTest()}
+                >
+                  {micTesting ? <MicOff size={14} /> : <Mic size={14} />}
                   <span>{micTesting ? 'توقف تست صدا' : 'تست میکروفون'}</span>
                 </button>
                 <button className="wp-seed-btn" onClick={() => void handleOpenEitaaWeb()}>
                   <ExternalLink size={15} />
-                  <span>پخش زنده ایتا وب</span>
+                  <span>پنجره پخش زنده</span>
                 </button>
               </div>
             </div>
@@ -165,6 +186,26 @@ export function EitaaCallsModal({
                 <div className="call-mic-fill" style={{ width: `${micLevel}%` }} />
               </div>
             )}
+
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                void handleOpenEitaaWeb(liveUrl);
+              }}
+              style={{ display: 'flex', gap: 8 }}
+            >
+              <input
+                className="modal-input"
+                dir="ltr"
+                value={liveUrl}
+                onChange={(e) => setLiveUrl(e.target.value)}
+                placeholder="https://web.eitaa.com/... (لینک لایو یا تماس ایتا)"
+                style={{ flex: 1 }}
+              />
+              <button className="call-mini-btn primary" type="submit">
+                <ExternalLink size={14} /> ورود
+              </button>
+            </form>
           </div>
 
           {activeChat && (
@@ -173,19 +214,19 @@ export function EitaaCallsModal({
               <button
                 className="choice-chip active"
                 style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8, padding: '10px 12px' }}
-                onClick={() => void handleTryGroupCall(activeChat.id, activeChat.title)}
+                onClick={() => void handleRequestCall(activeChat.id, activeChat.title)}
               >
-                <Radio size={15} />
-                <span>درخواست گفتگوی صوتی زنده / لایو با «{activeChat.title}»</span>
+                <PhoneCall size={15} />
+                <span>ارسال اعلان شروع تماس / بررسی جلسه زنده در این گفتگو</span>
               </button>
             </div>
           )}
 
-          {groupOrChannels.length > 0 && (
+          {groupChats.length > 0 && (
             <div className="call-section">
               <div className="call-section-title">گروه‌ها و کانال‌ها</div>
               <div className="call-list">
-                {groupOrChannels.slice(0, 5).map((g) => (
+                {groupChats.slice(0, 5).map((g) => (
                   <div key={g.id} className="call-row">
                     <div className="call-row-badge">
                       <Users size={15} />
@@ -196,10 +237,10 @@ export function EitaaCallsModal({
                     </div>
                     <button
                       className="call-mini-btn primary"
-                      onClick={() => void handleTryGroupCall(g.id, g.title)}
+                      onClick={() => void handleRequestCall(g.id, g.title)}
                     >
                       <Radio size={13} />
-                      <span>شروع صدا</span>
+                      <span>شروع جلسه</span>
                     </button>
                   </div>
                 ))}
@@ -211,7 +252,7 @@ export function EitaaCallsModal({
             <div className="call-section-title">تماس‌ها و پخش‌های زنده در پیام‌ها</div>
             {logs.length === 0 ? (
               <div className="call-empty">
-                {loading ? 'در حال بررسی پیام‌ها...' : 'تماس یا پخش زنده‌ای در پیام‌های بارگذاری‌شده یافت نشد'}
+                {loading ? 'در حال بررسی گفتگوها...' : 'تماس یا پخش زنده‌ای در پیام‌های بارگذاری‌شده یافت نشد'}
               </div>
             ) : (
               <div className="call-list">
@@ -234,7 +275,7 @@ export function EitaaCallsModal({
                       }}
                     >
                       <Phone size={13} />
-                      <span>مشاهده</span>
+                      <span>گفتگو</span>
                     </button>
                   </div>
                 ))}
