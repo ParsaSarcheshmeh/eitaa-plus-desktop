@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
-import { ArrowLeft, Radio, Send, ShieldCheck, Sparkles } from 'lucide-react';
+import { ArrowLeft, Radio, ShieldCheck, Sparkles } from 'lucide-react';
+import appIcon from '../assets/app-icon.png';
 import type { AuthStepResponse, ChatDialog } from '../types';
 
 interface Props {
@@ -84,9 +85,7 @@ export function LoginView({ onAuthenticated }: Props) {
     <div className="auth-stage">
       <div className="auth-card">
         <div className="auth-brand">
-          <div className="eitaa-logo-badge">
-            <Send size={26} />
-          </div>
+          <img src={appIcon} alt="Eitaa" className="eitaa-logo-badge" style={{ background: 'transparent' }} />
           <div>
             <div style={{ fontSize: '1.26rem', fontWeight: 800 }}>ایتا دسکتاپ (نسخه حریم خصوصی)</div>
             <div style={{ fontSize: '0.82rem', color: 'var(--text-secondary)', marginTop: 3 }}>

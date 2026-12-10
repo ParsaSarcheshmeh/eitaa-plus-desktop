@@ -21,6 +21,7 @@ import {
 } from 'lucide-react';
 import { LoginView } from './components/LoginView';
 import { PrivacyDrawer } from './components/PrivacyDrawer';
+import appIcon from './assets/app-icon.png';
 import type { ChatDialog, ChatMessage, PrivacySnapshot, StoredSession } from './types';
 
 const FOLDERS = [
@@ -175,9 +176,7 @@ export function App() {
     <div className="eitaa-app">
       {/* Column 1: Eitaa Folders Rail */}
       <nav className="folders-rail" aria-label="پوشه‌ها">
-        <div className="rail-logo">
-          <Send size={20} />
-        </div>
+        <img src={appIcon} alt="Eitaa" className="rail-logo" style={{ background: 'transparent' }} />
         {FOLDERS.map((f) => {
           const Icon = f.icon;
           return (
