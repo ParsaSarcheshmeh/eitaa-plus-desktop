@@ -273,9 +273,15 @@ impl EitaaEngine {
             .await?;
         let (peers, parsed_msgs) = scan_tl_entities_and_messages(&resp_bytes);
 
-        let messages: Vec<ChatMessage> = parsed_msgs
+        let mut ordered = parsed_msgs;
+        if ordered.iter().any(|m| m.date > 0) {
+            ordered.sort_by_key(|m| (m.date, m.id));
+        } else {
+            ordered.reverse();
+        }
+
+        let messages: Vec<ChatMessage> = ordered
             .into_iter()
-            .rev()
             .map(|m| {
                 let sender = if m.out {
                     "شما".to_string()
