@@ -61,6 +61,9 @@ pub fn run() {
             commands::save_preferences,
             commands::save_theme_pref,
             commands::wipe_local_data,
+            commands::start_eitaa_group_call,
+            commands::get_eitaa_call_logs,
+            commands::open_eitaa_web_window,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Eitaa Client");

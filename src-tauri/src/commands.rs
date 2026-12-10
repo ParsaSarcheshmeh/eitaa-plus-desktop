@@ -1,10 +1,10 @@
 use crate::eitaa_client::{
-    AuthStepResponse, ChatDialog, ChatMessage, EitaaEngine, MediaPayload,
+    AuthStepResponse, ChatDialog, ChatMessage, EitaaCallLogSummary, EitaaEngine, MediaPayload,
 };
 use crate::privacy::PrivacySnapshot;
 use crate::storage::{self, AppPreferences, StoredSession};
 use std::sync::Arc;
-use tauri::State;
+use tauri::{AppHandle, Manager, State};
 
 pub struct AppState {
     pub engine: Arc<EitaaEngine>,
@@ -398,5 +398,45 @@ pub async fn wipe_local_data(state: State<'_, AppState>) -> Result<(), String> {
         ..Default::default()
     };
     state.engine.dialogs.lock().await.clear();
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn start_eitaa_group_call(
+    state: State<'_, AppState>,
+    chat_id: String,
+    title: String,
+) -> Result<String, String> {
+    state.engine.start_group_call(&chat_id, &title).await
+}
+
+#[tauri::command]
+pub async fn get_eitaa_call_logs(
+    state: State<'_, AppState>,
+) -> Result<Vec<EitaaCallLogSummary>, String> {
+    Ok(state.engine.get_call_logs().await)
+}
+
+#[tauri::command]
+pub async fn open_eitaa_web_window(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    url: String,
+) -> Result<(), String> {
+    let raw = if url.trim().is_empty() {
+        "https://web.eitaa.com".to_string()
+    } else {
+        url.trim().to_string()
+    };
+    let checked = state.engine.firewall.check_url(&raw)?;
+    if let Some(existing) = app.get_webview_window("eitaa-live") {
+        let _ = existing.destroy();
+    }
+    tauri::WebviewWindowBuilder::new(&app, "eitaa-live", tauri::WebviewUrl::External(checked))
+        .title("پخش زنده و ایتا وب — Eitaa Live")
+        .inner_size(1040.0, 720.0)
+        .center()
+        .build()
+        .map_err(|e| format!("خطا در باز کردن پنجره ایتا: {e}"))?;
     Ok(())
 }

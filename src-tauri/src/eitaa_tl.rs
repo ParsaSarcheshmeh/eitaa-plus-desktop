@@ -88,6 +88,14 @@ pub const TL_ACTION_CHAT_CREATE: i32 = -1_119_368_275;
 pub const TL_ACTION_CHAT_EDIT_TITLE: i32 = -1_247_687_078;
 pub const TL_ACTION_CHAT_EDIT_PHOTO: i32 = 2_144_015_272;
 pub const TL_ACTION_PIN_MESSAGE: i32 = -1_799_538_451;
+pub const TL_ACTION_PHONE_CALL: i32 = -2_132_731_265; // 0x80e11a7f
+pub const TL_ACTION_GROUP_CALL: i32 = 2_047_704_898; // 0x7a0d7f42
+pub const TL_ACTION_INVITE_TO_GROUP_CALL: i32 = 1_345_295_095; // 0x502f92f7
+pub const TL_DISCARD_MISSED: i32 = -2_048_646_399; // 0x85e42301
+pub const TL_DISCARD_DISCONNECT: i32 = -527_056_480; // 0xe095c1a0
+pub const TL_DISCARD_HANGUP: i32 = 1_471_006_352; // 0x57adc690
+pub const TL_DISCARD_BUSY: i32 = -84_416_311; // 0xfaf7e8c9
+pub const TL_PHONE_CREATE_GROUP_CALL: i32 = 1_221_445_336; // 0x48cdc6d8
 
 #[derive(Default)]
 pub struct TlWriter {
@@ -1191,6 +1199,42 @@ fn try_parse_message_service(slice: &[u8]) -> Option<ParsedTlMsg> {
         }
         TL_ACTION_CHAT_EDIT_PHOTO => "🖼️ تصویر گفتگو به‌روزرسانی شد".to_string(),
         TL_ACTION_PIN_MESSAGE => "📌 یک پیام سنجاق شد".to_string(),
+        TL_ACTION_PHONE_CALL => {
+            let aflags = r.read_i32().unwrap_or(0);
+            let _call_id = r.read_i64().unwrap_or(0);
+            let is_video = (aflags & 4) != 0;
+            let kind = if is_video { "📹 تماس تصویری" } else { "📞 تماس صوتی" };
+            let reason = if (aflags & 1) != 0 {
+                match r.read_i32().unwrap_or(0) {
+                    TL_DISCARD_MISSED => " بی‌پاسخ",
+                    TL_DISCARD_BUSY => " (مشغول)",
+                    TL_DISCARD_DISCONNECT => " (قطع ارتباط)",
+                    _ => "",
+                }
+            } else {
+                ""
+            };
+            let dur = if (aflags & 2) != 0 {
+                let secs = r.read_i32().unwrap_or(0);
+                if secs > 0 {
+                    format!(" ({}:{:02})", secs / 60, secs % 60)
+                } else {
+                    String::new()
+                }
+            } else {
+                String::new()
+            };
+            format!("{kind}{reason}{dur}")
+        }
+        TL_ACTION_GROUP_CALL => {
+            let aflags = r.read_i32().unwrap_or(0);
+            if (aflags & 1) != 0 {
+                "🎙️ پایان گفتگوی صوتی گروه".to_string()
+            } else {
+                "🎙️ شروع گفتگوی صوتی زنده".to_string()
+            }
+        }
+        TL_ACTION_INVITE_TO_GROUP_CALL => "🎙️ دعوت به گفتگوی صوتی گروه".to_string(),
         _ => "ℹ️ رویداد گفتگو".to_string(),
     };
     Some(ParsedTlMsg {
@@ -1285,4 +1329,59 @@ mod tests {
         assert_eq!(msgs[0].reply_to_msg_id, Some(99));
         assert_eq!(msgs[0].text, "پاسخ به خبر فوروارد شده");
     }
+
+    #[test]
+    fn scan_tl_phone_call_service_message_decodes_cleanly() {
+        let mut w = TlWriter::new();
+        w.write_i32(TL_MESSAGE_SERVICE);
+        w.write_i32(0);
+        w.write_i32(202);
+        w.write_i32(TL_PEER_USER);
+        w.write_i64(888);
+        w.write_i32(1_700_000_050);
+        w.write_i32(TL_ACTION_PHONE_CALL);
+        w.write_i32(1 | 2 | 4); // reason | duration | video
+        w.write_i64(123456);
+        w.write_i32(TL_DISCARD_HANGUP);
+        w.write_i32(92);
+
+        let (_, msgs) = scan_tl_entities_and_messages(&w.into_bytes());
+        assert_eq!(msgs.len(), 1);
+        assert!(msgs[0].text.contains("تماس تصویری"));
+        assert!(msgs[0].text.contains("1:32"));
+    }
+}
+
+pub fn encode_phone_create_group_call(
+    peer_kind: &str,
+    peer_id: i64,
+    access_hash: i64,
+    random_id: i32,
+    title: &str,
+) -> Vec<u8> {
+    let mut w = TlWriter::new();
+    w.write_i32(TL_PHONE_CREATE_GROUP_CALL);
+    let flags = if !title.trim().is_empty() { 1 << 1 } else { 0 };
+    w.write_i32(flags);
+    match peer_kind {
+        "channel" => {
+            w.write_i32(TL_INPUT_PEER_CHANNEL);
+            w.write_i64(peer_id);
+            w.write_i64(access_hash);
+        }
+        "chat" => {
+            w.write_i32(TL_INPUT_PEER_CHAT);
+            w.write_i64(peer_id);
+        }
+        _ => {
+            w.write_i32(TL_INPUT_PEER_USER);
+            w.write_i64(peer_id);
+            w.write_i64(access_hash);
+        }
+    }
+    w.write_i32(random_id);
+    if !title.trim().is_empty() {
+        w.write_string(title.trim());
+    }
+    w.into_bytes()
 }

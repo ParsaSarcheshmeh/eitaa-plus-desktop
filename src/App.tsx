@@ -18,8 +18,10 @@ import {
   Paperclip,
   Pause,
   Pencil,
+  Phone,
   Pin,
   Play,
+  Radio,
   RefreshCw,
   Reply,
   Search,
@@ -32,6 +34,7 @@ import {
 } from 'lucide-react';
 import { ChatInfoPanel } from './components/ChatInfoPanel';
 import { ContextMenu, type ContextMenuState } from './components/ContextMenu';
+import { EitaaCallsModal } from './components/EitaaCallsModal';
 import { ForwardModal } from './components/ForwardModal';
 import { LinkGuardModal } from './components/LinkGuardModal';
 import { LockScreen } from './components/LockScreen';
@@ -169,6 +172,7 @@ export function App() {
   const [locked, setLocked] = useState(false);
   const [pendingUrl, setPendingUrl] = useState<string | null>(null);
   const [lightbox, setLightbox] = useState<{ src: string; name: string } | null>(null);
+  const [showCallsModal, setShowCallsModal] = useState(false);
   const [toast, setToast] = useState('');
 
   const scrollBoxRef = useRef<HTMLDivElement>(null);
@@ -832,6 +836,10 @@ export function App() {
   };
 
   const handleOpenExternalLink = (url: string) => {
+    if (/^https?:\/\/(web\.)?eitaa\.com(\/|$)/i.test(url.trim())) {
+      void invoke('open_eitaa_web_window', { url: url.trim() }).catch((err) => showToast(String(err)));
+      return;
+    }
     if (session?.prefs?.guard_links ?? true) setPendingUrl(url);
     else window.open(url, '_blank', 'noopener,noreferrer');
   };
@@ -1047,6 +1055,30 @@ export function App() {
               </div>
 
               <div className="tg-header-actions">
+                <button
+                  className="icon-btn"
+                  onClick={() => setShowCallsModal(true)}
+                  title="تماس‌ها و پخش زنده ایتا"
+                >
+                  <Phone size={17} />
+                </button>
+                <button
+                  className="icon-btn"
+                  onClick={() =>
+                    void invoke('start_eitaa_group_call', {
+                      chatId: activeChat.id,
+                      title: activeChat.title,
+                    })
+                      .then((msg) => showToast(String(msg)))
+                      .catch((err) => {
+                        showToast(String(err));
+                        setShowCallsModal(true);
+                      })
+                  }
+                  title="گفتگوی صوتی زنده / لایو"
+                >
+                  <Radio size={17} />
+                </button>
                 <button className={`icon-btn ${chatSearchOpen ? 'is-on' : ''}`} onClick={() => setChatSearchOpen((v) => !v)} title="جستجو (Ctrl+F)">
                   <Search size={18} />
                 </button>
@@ -1542,6 +1574,7 @@ export function App() {
         onToggleTheme={() => void toggleTheme()}
         onOpenSaved={openSavedMessages}
         onSelectFolder={(f) => setFolder(f)}
+        onOpenCalls={() => setShowCallsModal(true)}
         onOpenSettings={() => setShowSettings(true)}
         onOpenPrivacy={() => setShowPrivacy(true)}
         onLogout={() => void handleLogout()}
@@ -1628,6 +1661,16 @@ export function App() {
 
       {pendingUrl && (
         <LinkGuardModal rawUrl={pendingUrl} onClose={() => setPendingUrl(null)} onToast={showToast} />
+      )}
+
+      {showCallsModal && (
+        <EitaaCallsModal
+          activeChat={activeChat}
+          dialogs={dialogs}
+          onClose={() => setShowCallsModal(false)}
+          onOpenChat={(cid) => void selectChat(cid)}
+          onToast={showToast}
+        />
       )}
 
       {locked && (

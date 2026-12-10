@@ -121,3 +121,12 @@ export interface StoredSession {
   theme: string;
   prefs: AppPreferences;
 }
+
+export interface EitaaCallLogSummary {
+  id: string;
+  chat_id: string;
+  title: string;
+  summary: string;
+  time: string;
+  missed: boolean;
+}

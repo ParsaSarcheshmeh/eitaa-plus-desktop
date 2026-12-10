@@ -960,6 +960,54 @@ impl EitaaEngine {
         }
         Ok(msg)
     }
+
+    pub async fn start_group_call(&self, chat_id: &str, title: &str) -> Result<String, String> {
+        let mode = self.session.lock().await.mode.clone();
+        if mode != "user" {
+            return Err("ایجاد گفتگوی صوتی زنده در ایتا نیازمند نشست کاربری TL است؛ از بخش ایتا وب یا بررسی میکروفون استفاده کنید".to_string());
+        }
+        let (kind, id, hash) = parse_tl_peer(chat_id)?;
+        let rnd: i32 = (rand::random::<u32>() & 0x7fff_ffff) as i32;
+        let req = crate::eitaa_tl::encode_phone_create_group_call(&kind, id, hash, rnd, title);
+        match self.post_tl("phone.createGroupCall", req).await {
+            Ok(_) => Ok("درخواست گفتگوی صوتی زنده به سرور ایتا ارسال شد".to_string()),
+            Err(err) => Err(format!(
+                "پاسخ سرور ایتا برای تماس ({}): توجه داشته باشید تماس مستقیم در برخی کانال‌ها/نسخه‌های وب توسط سرور ایتا محدود شده است — می‌توانید پنجره web.eitaa.com را باز کنید",
+                err
+            )),
+        }
+    }
+
+    pub async fn get_call_logs(&self) -> Vec<EitaaCallLogSummary> {
+        let dialogs = self.dialogs.lock().await;
+        let mut logs = Vec::new();
+        for d in dialogs.iter() {
+            for m in &d.messages {
+                if m.text.contains("تماس ") || m.text.contains("گفتگوی صوتی") || m.text.contains("پخش زنده") {
+                    logs.push(EitaaCallLogSummary {
+                        id: m.id.clone(),
+                        chat_id: d.id.clone(),
+                        title: d.title.clone(),
+                        summary: m.text.clone(),
+                        time: m.time.clone(),
+                        missed: m.text.contains("بی‌پاسخ") || m.text.contains("مشغول"),
+                    });
+                }
+            }
+        }
+        logs.reverse();
+        logs
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct EitaaCallLogSummary {
+    pub id: String,
+    pub chat_id: String,
+    pub title: String,
+    pub summary: String,
+    pub time: String,
+    pub missed: bool,
 }
 
 fn resolve_playable_mime(detected: &str, hint: &str) -> String {

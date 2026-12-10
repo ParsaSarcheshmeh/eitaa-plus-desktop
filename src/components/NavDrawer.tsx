@@ -3,6 +3,8 @@ import {
   LogOut,
   Megaphone,
   Moon,
+  Phone,
+  Radio,
   Settings,
   ShieldCheck,
   Sun,
@@ -21,6 +23,7 @@ interface Props {
   onToggleTheme: () => void;
   onOpenSaved: () => void;
   onSelectFolder: (f: string) => void;
+  onOpenCalls: () => void;
   onOpenSettings: () => void;
   onOpenPrivacy: () => void;
   onLogout: () => void;
@@ -35,6 +38,7 @@ export function NavDrawer({
   onToggleTheme,
   onOpenSaved,
   onSelectFolder,
+  onOpenCalls,
   onOpenSettings,
   onOpenPrivacy,
   onLogout,
@@ -100,6 +104,18 @@ export function NavDrawer({
           >
             <Users size={19} />
             <span>گروه‌ها</span>
+          </button>
+
+          <button
+            className="tg-nav-item"
+            onClick={() => {
+              onClose();
+              onOpenCalls();
+            }}
+          >
+            <Phone size={19} />
+            <span>تماس‌ها و پخش زنده ایتا</span>
+            <Radio size={14} style={{ marginRight: 'auto', opacity: 0.7 }} />
           </button>
 
           <div className="tg-nav-divider" />
