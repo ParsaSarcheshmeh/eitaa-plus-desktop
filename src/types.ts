@@ -1,0 +1,67 @@
+export interface ReactionItem {
+  emoji: string;
+  count: number;
+  me: boolean;
+}
+
+export interface ChatMessage {
+  id: string;
+  sender: string;
+  text: string;
+  time: string;
+  outgoing: boolean;
+  status: string;
+  reply_to?: string | null;
+  reactions: ReactionItem[];
+  views?: string | null;
+}
+
+export interface ChatDialog {
+  id: string;
+  title: string;
+  category: 'private' | 'group' | 'channel' | 'bot' | string;
+  avatar_initials: string;
+  avatar_color: string;
+  last_message: string;
+  last_time: string;
+  unread: number;
+  pinned: boolean;
+  verified: boolean;
+  online: boolean;
+  subtitle: string;
+  bio: string;
+  messages: ChatMessage[];
+}
+
+export interface AuthStepResponse {
+  status: string;
+  phone_code_hash?: string | null;
+  display_name?: string | null;
+  message: string;
+}
+
+export interface BlockedEvent {
+  timestamp: string;
+  target: string;
+  reason: string;
+}
+
+export interface PrivacySnapshot {
+  blocked_count: number;
+  allowed_count: number;
+  allowed_hosts: string[];
+  blocked_hosts: string[];
+  blocked_tl_methods: string[];
+  recent_blocks: BlockedEvent[];
+  ghost_mode: boolean;
+  strip_fingerprints: boolean;
+}
+
+export interface StoredSession {
+  mode: string;
+  phone: string;
+  display_name?: string | null;
+  ghost_mode: boolean;
+  strip_fingerprints: boolean;
+  theme: string;
+}
