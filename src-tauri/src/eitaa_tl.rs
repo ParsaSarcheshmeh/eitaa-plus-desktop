@@ -1,6 +1,10 @@
 //! Pure-Rust TL binary codec & Eitaa `eitaaObject` transport wrapper (`layer = 135`, `flags = 128`).
 #![allow(dead_code)]
 
+use flate2::read::GzDecoder;
+use std::collections::HashMap;
+use std::io::Read;
+
 pub const EITAA_API_ID: i32 = 1_025_907;
 pub const EITAA_API_HASH: &str = "452b0359b988148995f22ff0f4229750";
 pub const EITAA_LAYER: i32 = 135;
@@ -14,10 +18,29 @@ pub const TL_AUTH_SEND_CODE: i32 = -1_502_141_361;
 pub const TL_AUTH_SIGN_IN: i32 = -1_126_886_015;
 pub const TL_CODE_SETTINGS: i32 = -557_924_733;
 pub const TL_MESSAGES_GET_DIALOGS: i32 = -1_594_569_905;
+pub const TL_MESSAGES_GET_HISTORY: i32 = 1_143_203_525;
+pub const TL_MESSAGES_SEND_MESSAGE: i32 = 1_376_532_592;
 pub const TL_INPUT_PEER_EMPTY: i32 = 0x7f3b_18ea_u32 as i32;
+pub const TL_INPUT_PEER_USER: i32 = -571_955_892;
+pub const TL_INPUT_PEER_CHAT: i32 = 900_291_769;
+pub const TL_INPUT_PEER_CHANNEL: i32 = 666_680_316;
+pub const TL_PEER_USER: i32 = 1_498_486_562;
+pub const TL_PEER_CHAT: i32 = 918_946_202;
+pub const TL_PEER_CHANNEL: i32 = -1_566_230_754;
 pub const TL_AUTH_SENT_CODE: i32 = 0x5e00_2502_u32 as i32;
 pub const TL_RPC_ERROR: i32 = 0x2144_ca19_u32 as i32;
 pub const TL_GZIP_PACKED: i32 = 0x3072_cfa1_u32 as i32;
+pub const TL_VECTOR: i32 = 0x1cb5_c415_u32 as i32;
+pub const TL_MESSAGES_DIALOGS: i32 = 364_538_944;
+pub const TL_MESSAGES_DIALOGS_SLICE: i32 = 1_910_543_603;
+pub const TL_MESSAGES_MESSAGES: i32 = -1_938_715_001;
+pub const TL_MESSAGES_MESSAGES_SLICE: i32 = 978_610_270;
+pub const TL_MESSAGES_CHANNEL_MESSAGES: i32 = 1_682_413_576;
+pub const TL_DIALOG: i32 = 739_712_882;
+pub const TL_MESSAGE: i32 = -2_049_520_670;
+pub const TL_USER: i32 = -321_753_653;
+pub const TL_CHAT: i32 = 1_103_884_886;
+pub const TL_CHANNEL: i32 = -2_107_528_095;
 
 #[derive(Default)]
 pub struct TlWriter {
@@ -76,6 +99,10 @@ impl<'a> TlReader<'a> {
         Self { data, pos: 0 }
     }
 
+    pub fn pos(&self) -> usize {
+        self.pos
+    }
+
     pub fn remaining(&self) -> usize {
         self.data.len().saturating_sub(self.pos)
     }
@@ -86,6 +113,15 @@ impl<'a> TlReader<'a> {
         }
         let v = i32::from_le_bytes(self.data[self.pos..self.pos + 4].try_into().unwrap());
         self.pos += 4;
+        Ok(v)
+    }
+
+    pub fn read_i64(&mut self) -> Result<i64, String> {
+        if self.pos + 8 > self.data.len() {
+            return Err("TL EOF reading i64".to_string());
+        }
+        let v = i64::from_le_bytes(self.data[self.pos..self.pos + 8].try_into().unwrap());
+        self.pos += 8;
         Ok(v)
     }
 
@@ -123,7 +159,23 @@ impl<'a> TlReader<'a> {
     }
 }
 
-/// Wraps an inner TL RPC payload into Eitaa's `eitaaObject` outer envelope.
+pub fn unwrap_gzip_if_needed(bytes: &[u8]) -> Vec<u8> {
+    if bytes.len() >= 4 {
+        let ctor = i32::from_le_bytes(bytes[0..4].try_into().unwrap());
+        if ctor == TL_GZIP_PACKED {
+            let mut r = TlReader::new(&bytes[4..]);
+            if let Ok(packed) = r.read_bytes() {
+                let mut dec = GzDecoder::new(&packed[..]);
+                let mut out = Vec::new();
+                if dec.read_to_end(&mut out).is_ok() {
+                    return out;
+                }
+            }
+        }
+    }
+    bytes.to_vec()
+}
+
 pub fn wrap_eitaa_object(token: &str, imei: &str, packed_data: &[u8]) -> Vec<u8> {
     let mut w = TlWriter::new();
     w.write_i32(TL_EITAA_OBJECT);
@@ -141,7 +193,6 @@ pub fn encode_auth_send_code(phone_number: &str) -> Vec<u8> {
     w.write_string(phone_number);
     w.write_i32(EITAA_API_ID);
     w.write_string(EITAA_API_HASH);
-    // CodeSettings { flags: 0 }
     w.write_i32(TL_CODE_SETTINGS);
     w.write_i32(0);
     w.into_bytes()
@@ -169,15 +220,59 @@ pub fn encode_refresh_token(app_version: &str, device_model: &str) -> Vec<u8> {
     w.into_bytes()
 }
 
+pub fn write_input_peer(w: &mut TlWriter, kind: &str, id: i64, access_hash: i64) {
+    match kind {
+        "user" => {
+            w.write_i32(TL_INPUT_PEER_USER);
+            w.write_i64(id);
+            w.write_i64(access_hash);
+        }
+        "chat" => {
+            w.write_i32(TL_INPUT_PEER_CHAT);
+            w.write_i64(id);
+        }
+        "channel" => {
+            w.write_i32(TL_INPUT_PEER_CHANNEL);
+            w.write_i64(id);
+            w.write_i64(access_hash);
+        }
+        _ => w.write_i32(TL_INPUT_PEER_EMPTY),
+    }
+}
+
 pub fn encode_get_dialogs(limit: i32) -> Vec<u8> {
     let mut w = TlWriter::new();
     w.write_i32(TL_MESSAGES_GET_DIALOGS);
-    w.write_i32(0); // flags
-    w.write_i32(0); // offset_date
-    w.write_i32(0); // offset_id
+    w.write_i32(0);
+    w.write_i32(0);
+    w.write_i32(0);
     w.write_i32(TL_INPUT_PEER_EMPTY);
     w.write_i32(limit);
+    w.write_i64(0);
+    w.into_bytes()
+}
+
+pub fn encode_get_history(kind: &str, id: i64, access_hash: i64, limit: i32) -> Vec<u8> {
+    let mut w = TlWriter::new();
+    w.write_i32(TL_MESSAGES_GET_HISTORY);
+    write_input_peer(&mut w, kind, id, access_hash);
+    w.write_i32(0); // offset_id
+    w.write_i32(0); // offset_date
+    w.write_i32(0); // add_offset
+    w.write_i32(limit);
+    w.write_i32(0); // max_id
+    w.write_i32(0); // min_id
     w.write_i64(0); // hash
+    w.into_bytes()
+}
+
+pub fn encode_send_message(kind: &str, id: i64, access_hash: i64, message: &str, random_id: i64) -> Vec<u8> {
+    let mut w = TlWriter::new();
+    w.write_i32(TL_MESSAGES_SEND_MESSAGE);
+    w.write_i32(0); // flags
+    write_input_peer(&mut w, kind, id, access_hash);
+    w.write_string(message);
+    w.write_i64(random_id);
     w.into_bytes()
 }
 
@@ -188,11 +283,12 @@ pub enum EitaaTlResponse {
     TokenOrRaw { constructor: i32, raw: Vec<u8> },
 }
 
-pub fn decode_response(bytes: &[u8]) -> Result<EitaaTlResponse, String> {
+pub fn decode_response(raw_bytes: &[u8]) -> Result<EitaaTlResponse, String> {
+    let bytes = unwrap_gzip_if_needed(raw_bytes);
     if bytes.len() < 4 {
         return Err("Empty TL response".to_string());
     }
-    let mut r = TlReader::new(bytes);
+    let mut r = TlReader::new(&bytes);
     let ctor = r.read_i32()?;
     match ctor {
         TL_RPC_ERROR => {
@@ -202,7 +298,6 @@ pub fn decode_response(bytes: &[u8]) -> Result<EitaaTlResponse, String> {
         }
         TL_AUTH_SENT_CODE => {
             let _flags = r.read_i32().unwrap_or(0);
-            // Skip sentCodeType ctor + optional length
             let _type_ctor = r.read_i32().unwrap_or(0);
             let _len = r.read_i32().unwrap_or(6);
             let hash = r.read_string().unwrap_or_default();
@@ -212,9 +307,173 @@ pub fn decode_response(bytes: &[u8]) -> Result<EitaaTlResponse, String> {
         }
         other => Ok(EitaaTlResponse::TokenOrRaw {
             constructor: other,
-            raw: bytes.to_vec(),
+            raw: bytes,
         }),
     }
+}
+
+#[derive(Debug, Clone)]
+pub struct ParsedTlPeer {
+    pub kind: String,
+    pub id: i64,
+    pub access_hash: i64,
+    pub title: String,
+    pub verified: bool,
+    pub is_broadcast: bool,
+}
+
+#[derive(Debug, Clone)]
+pub struct ParsedTlMsg {
+    pub id: i32,
+    pub out: bool,
+    pub peer_kind: String,
+    pub peer_id: i64,
+    pub sender_id: i64,
+    pub date: i32,
+    pub text: String,
+    pub views: Option<i32>,
+}
+
+/// Scans an unwrapped TL response (`messages.dialogs` / `messages.messages`) for embedded `User`, `Chat`, `Channel`, and `Message` constructors.
+pub fn scan_tl_entities_and_messages(raw_bytes: &[u8]) -> (HashMap<(String, i64), ParsedTlPeer>, Vec<ParsedTlMsg>) {
+    let bytes = unwrap_gzip_if_needed(raw_bytes);
+    let mut peers: HashMap<(String, i64), ParsedTlPeer> = HashMap::new();
+    let mut msgs: Vec<ParsedTlMsg> = Vec::new();
+
+    let mut pos = 0usize;
+    while pos + 4 <= bytes.len() {
+        let ctor = i32::from_le_bytes(bytes[pos..pos + 4].try_into().unwrap());
+        if ctor == TL_USER {
+            if let Some(p) = try_parse_user(&bytes[pos..]) {
+                peers.insert(("user".to_string(), p.id), p);
+            }
+        } else if ctor == TL_CHAT {
+            if let Some(p) = try_parse_chat(&bytes[pos..]) {
+                peers.insert(("chat".to_string(), p.id), p);
+            }
+        } else if ctor == TL_CHANNEL {
+            if let Some(p) = try_parse_channel(&bytes[pos..]) {
+                peers.insert(("channel".to_string(), p.id), p);
+            }
+        } else if ctor == TL_MESSAGE {
+            if let Some(m) = try_parse_message(&bytes[pos..]) {
+                msgs.push(m);
+            }
+        }
+        pos += 4;
+    }
+
+    (peers, msgs)
+}
+
+fn read_peer(r: &mut TlReader<'_>) -> Option<(String, i64)> {
+    let ctor = r.read_i32().ok()?;
+    match ctor {
+        TL_PEER_USER => Some(("user".to_string(), r.read_i64().ok()?)),
+        TL_PEER_CHAT => Some(("chat".to_string(), r.read_i64().ok()?)),
+        TL_PEER_CHANNEL => Some(("channel".to_string(), r.read_i64().ok()?)),
+        _ => None,
+    }
+}
+
+fn try_parse_user(slice: &[u8]) -> Option<ParsedTlPeer> {
+    let mut r = TlReader::new(slice);
+    if r.read_i32().ok()? != TL_USER {
+        return None;
+    }
+    let flags = r.read_i32().ok()? as u32;
+    let _flags2 = r.read_i32().ok()?;
+    let _eflags = r.read_i32().ok()?;
+    let id = r.read_i64().ok()?;
+    let access_hash = if flags & 1 != 0 { r.read_i64().ok()? } else { 0 };
+    let first = if flags & 2 != 0 { r.read_string().ok()? } else { String::new() };
+    let last = if flags & 4 != 0 { r.read_string().ok()? } else { String::new() };
+    let title = format!("{first} {last}").trim().to_string();
+    Some(ParsedTlPeer {
+        kind: "user".to_string(),
+        id,
+        access_hash,
+        title: if title.is_empty() { format!("کاربر {id}") } else { title },
+        verified: (flags & (1 << 17)) != 0,
+        is_broadcast: false,
+    })
+}
+
+fn try_parse_chat(slice: &[u8]) -> Option<ParsedTlPeer> {
+    let mut r = TlReader::new(slice);
+    if r.read_i32().ok()? != TL_CHAT {
+        return None;
+    }
+    let _flags = r.read_i32().ok()?;
+    let id = r.read_i64().ok()?;
+    let title = r.read_string().ok()?;
+    Some(ParsedTlPeer {
+        kind: "chat".to_string(),
+        id,
+        access_hash: 0,
+        title,
+        verified: false,
+        is_broadcast: false,
+    })
+}
+
+fn try_parse_channel(slice: &[u8]) -> Option<ParsedTlPeer> {
+    let mut r = TlReader::new(slice);
+    if r.read_i32().ok()? != TL_CHANNEL {
+        return None;
+    }
+    let flags = r.read_i32().ok()? as u32;
+    let id = r.read_i64().ok()?;
+    let access_hash = if flags & (1 << 13) != 0 { r.read_i64().ok()? } else { 0 };
+    let title = r.read_string().ok()?;
+    Some(ParsedTlPeer {
+        kind: "channel".to_string(),
+        id,
+        access_hash,
+        title,
+        verified: (flags & (1 << 7)) != 0,
+        is_broadcast: (flags & (1 << 5)) != 0,
+    })
+}
+
+fn try_parse_message(slice: &[u8]) -> Option<ParsedTlMsg> {
+    let mut r = TlReader::new(slice);
+    if r.read_i32().ok()? != TL_MESSAGE {
+        return None;
+    }
+    let flags = r.read_i32().ok()? as u32;
+    let id = r.read_i32().ok()?;
+    if id <= 0 {
+        return None;
+    }
+    let sender_id = if flags & (1 << 8) != 0 {
+        read_peer(&mut r)?.1
+    } else {
+        0
+    };
+    let (peer_kind, peer_id) = read_peer(&mut r)?;
+    if flags & (1 << 2) != 0 {
+        // Skip fwd_from header safely only if not present; complex nested structs abort cleanly
+        return None;
+    }
+    if flags & (1 << 11) != 0 {
+        let _ = r.read_i64().ok()?;
+    }
+    if flags & (1 << 3) != 0 {
+        return None;
+    }
+    let date = r.read_i32().ok()?;
+    let text = r.read_string().ok()?;
+    Some(ParsedTlMsg {
+        id,
+        out: (flags & (1 << 1)) != 0,
+        peer_kind,
+        peer_id,
+        sender_id,
+        date,
+        text: if text.is_empty() { "[رسانه]".to_string() } else { text },
+        views: None,
+    })
 }
 
 #[cfg(test)]
@@ -248,5 +507,22 @@ mod tests {
             }
             _ => panic!("expected RpcError"),
         }
+    }
+
+    #[test]
+    fn scan_tl_message_extracts_peer_and_text() {
+        let mut w = TlWriter::new();
+        w.write_i32(TL_MESSAGE);
+        w.write_i32(0b10); // out=true
+        w.write_i32(42);
+        w.write_i32(TL_PEER_USER);
+        w.write_i64(999);
+        w.write_i32(1_700_000_000);
+        w.write_string("سلام ایتا");
+        let (_, msgs) = scan_tl_entities_and_messages(&w.into_bytes());
+        assert_eq!(msgs.len(), 1);
+        assert_eq!(msgs[0].text, "سلام ایتا");
+        assert_eq!(msgs[0].peer_id, 999);
+        assert!(msgs[0].out);
     }
 }

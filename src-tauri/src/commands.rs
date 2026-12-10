@@ -89,11 +89,22 @@ pub async fn enter_preview_mode(state: State<'_, AppState>) -> Result<Vec<ChatDi
 #[tauri::command]
 pub async fn get_dialogs(state: State<'_, AppState>) -> Result<Vec<ChatDialog>, String> {
     let mode = state.engine.session.lock().await.mode.clone();
+    if mode == "user" {
+        return state.engine.load_user_dialogs().await;
+    }
     let list = state.engine.dialogs.lock().await.clone();
     if list.is_empty() && mode == "preview" {
         return state.engine.enter_preview_mode().await;
     }
     Ok(list)
+}
+
+#[tauri::command]
+pub async fn get_chat_history(
+    state: State<'_, AppState>,
+    chat_id: String,
+) -> Result<Vec<ChatMessage>, String> {
+    state.engine.load_chat_history(&chat_id).await
 }
 
 #[tauri::command]

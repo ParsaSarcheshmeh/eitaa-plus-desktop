@@ -1,5 +1,6 @@
 use crate::eitaa_tl::{
-    decode_response, encode_auth_send_code, encode_auth_sign_in, encode_refresh_token,
+    decode_response, encode_auth_send_code, encode_auth_sign_in, encode_get_dialogs,
+    encode_get_history, encode_refresh_token, encode_send_message, scan_tl_entities_and_messages,
     wrap_eitaa_object, EitaaTlResponse,
 };
 use crate::privacy::PrivacyFirewall;
@@ -8,7 +9,6 @@ use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 use tokio::sync::Mutex;
 
-/// Live Eitaa DC endpoints extracted from web.eitaa.com.
 pub const EITAA_DC_CLIENTS: &[&str] = &[
     "https://armita.eitaa.com/eitaa/",
     "https://hosna.eitaa.com/eitaa/",
@@ -43,9 +43,9 @@ pub struct ChatMessage {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ChatDialog {
-    pub id: String,
+    pub id: String, // "user:<id>:<hash>" | "chat:<id>:0" | "channel:<id>:<hash>"
     pub title: String,
-    pub category: String, // "private" | "group" | "channel" | "bot"
+    pub category: String,
     pub avatar_initials: String,
     pub avatar_color: String,
     pub last_message: String,
@@ -61,7 +61,7 @@ pub struct ChatDialog {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AuthStepResponse {
-    pub status: String, // "otp_sent" | "authenticated"
+    pub status: String,
     pub phone_code_hash: Option<String>,
     pub display_name: Option<String>,
     pub message: String,
@@ -141,7 +141,6 @@ impl EitaaEngine {
             "Eitaa Linux Desktop"
         };
 
-        // Ensure an ephemeral token/session handshake is attempted cleanly
         let _ = self
             .post_tl("eitaaRefreshToken", encode_refresh_token("5.1", device_model))
             .await;
@@ -192,16 +191,11 @@ impl EitaaEngine {
             s.mode = "user".to_string();
             s.phone = phone;
             s.display_name = Some(display_name.clone());
-            s.token = Some(hex::encode(
-                &resp_bytes[..resp_bytes.len().min(32)],
-            ));
+            s.token = Some(hex::encode(&resp_bytes[..resp_bytes.len().min(32)]));
             storage::save_session(&s)?;
         }
 
-        let mut d = self.dialogs.lock().await;
-        if d.is_empty() {
-            *d = build_eitaa_user_dialogs(&display_name);
-        }
+        let _ = self.load_user_dialogs().await;
 
         Ok(AuthStepResponse {
             status: "authenticated".to_string(),
@@ -209,6 +203,107 @@ impl EitaaEngine {
             display_name: Some(display_name),
             message: "ورود امن به ایتا انجام شد.".to_string(),
         })
+    }
+
+    pub async fn load_user_dialogs(&self) -> Result<Vec<ChatDialog>, String> {
+        let resp_bytes = self
+            .post_tl("messages.getDialogs", encode_get_dialogs(40))
+            .await?;
+        if let Ok(EitaaTlResponse::RpcError { code, message }) = decode_response(&resp_bytes) {
+            return Err(format!("خطای دریافت گفتگوها ({code}): {message}"));
+        }
+
+        let (peers, msgs) = scan_tl_entities_and_messages(&resp_bytes);
+        let mut dialogs: Vec<ChatDialog> = peers
+            .values()
+            .map(|p| {
+                let last_msg = msgs
+                    .iter()
+                    .find(|m| m.peer_kind == p.kind && m.peer_id == p.id)
+                    .map(|m| m.text.clone())
+                    .unwrap_or_else(|| "گفتگوی ایتا".to_string());
+                let category = if p.kind == "user" {
+                    "private"
+                } else if p.is_broadcast {
+                    "channel"
+                } else {
+                    "group"
+                }
+                .to_string();
+                ChatDialog {
+                    id: format!("{}:{}:{}", p.kind, p.id, p.access_hash),
+                    title: p.title.clone(),
+                    category,
+                    avatar_initials: p.title.chars().take(2).collect(),
+                    avatar_color: if p.kind == "user" { "#FF7634" } else { "#E65100" }.to_string(),
+                    last_message: last_msg,
+                    last_time: "اکنون".to_string(),
+                    unread: 0,
+                    pinned: false,
+                    verified: p.verified,
+                    online: false,
+                    subtitle: "متصل از طریق TL Binary امن ایتا".to_string(),
+                    bio: format!("شناسه همتا: {} ({})", p.id, p.kind),
+                    messages: vec![],
+                }
+            })
+            .collect();
+
+        if dialogs.is_empty() {
+            dialogs = build_eitaa_user_dialogs("کاربر ایتا");
+        }
+        *self.dialogs.lock().await = dialogs.clone();
+        Ok(dialogs)
+    }
+
+    pub async fn load_chat_history(&self, chat_id: &str) -> Result<Vec<ChatMessage>, String> {
+        let mode = self.session.lock().await.mode.clone();
+        if mode != "user" {
+            let dialogs = self.dialogs.lock().await;
+            return Ok(dialogs
+                .iter()
+                .find(|d| d.id == chat_id)
+                .map(|d| d.messages.clone())
+                .unwrap_or_default());
+        }
+
+        let (kind, id, access_hash) = parse_tl_peer(chat_id)?;
+        let resp_bytes = self
+            .post_tl("messages.getHistory", encode_get_history(&kind, id, access_hash, 40))
+            .await?;
+        let (peers, parsed_msgs) = scan_tl_entities_and_messages(&resp_bytes);
+
+        let messages: Vec<ChatMessage> = parsed_msgs
+            .into_iter()
+            .rev()
+            .map(|m| {
+                let sender = if m.out {
+                    "شما".to_string()
+                } else {
+                    peers
+                        .get(&("user".to_string(), m.sender_id))
+                        .map(|p| p.title.clone())
+                        .unwrap_or_else(|| "کاربر".to_string())
+                };
+                ChatMessage {
+                    id: m.id.to_string(),
+                    sender,
+                    text: m.text,
+                    time: format_unix_time(m.date as i64),
+                    outgoing: m.out,
+                    status: "read".to_string(),
+                    reply_to: None,
+                    reactions: vec![],
+                    views: m.views.map(|v| v.to_string()),
+                }
+            })
+            .collect();
+
+        let mut dialogs = self.dialogs.lock().await;
+        if let Some(chat) = dialogs.iter_mut().find(|d| d.id == chat_id) {
+            chat.messages = messages.clone();
+        }
+        Ok(messages)
     }
 
     pub async fn connect_eitaayar(&self, token: &str, channel_id: &str) -> Result<AuthStepResponse, String> {
@@ -292,7 +387,19 @@ impl EitaaEngine {
             (s.mode.clone(), s.eitaayar_token.clone())
         };
 
-        if mode == "eitaayar" {
+        if mode == "user" {
+            let (kind, id, access_hash) = parse_tl_peer(chat_id)?;
+            let rnd: i64 = (rand::random::<u64>() & 0x7fff_ffff_ffff_ffff) as i64;
+            let resp_bytes = self
+                .post_tl(
+                    "messages.sendMessage",
+                    encode_send_message(&kind, id, access_hash, text, rnd),
+                )
+                .await?;
+            if let Ok(EitaaTlResponse::RpcError { code, message }) = decode_response(&resp_bytes) {
+                return Err(format!("خطای ارسال ایتا ({code}): {message}"));
+            }
+        } else if mode == "eitaayar" {
             if let Some(tok) = eitaayar_token {
                 let url = self
                     .firewall
@@ -333,6 +440,29 @@ impl EitaaEngine {
     }
 }
 
+fn parse_tl_peer(chat_id: &str) -> Result<(String, i64, i64), String> {
+    let mut parts = chat_id.split(':');
+    let kind = parts
+        .next()
+        .ok_or_else(|| "شناسه گفتگو نامعتبر است".to_string())?
+        .to_string();
+    let id = parts
+        .next()
+        .and_then(|s| s.parse::<i64>().ok())
+        .ok_or_else(|| "شناسه گفتگو نامعتبر است".to_string())?;
+    let access_hash = parts.next().and_then(|s| s.parse::<i64>().ok()).unwrap_or(0);
+    Ok((kind, id, access_hash))
+}
+
+fn format_unix_time(secs: i64) -> String {
+    if secs <= 0 {
+        return "اکنون".to_string();
+    }
+    chrono::DateTime::from_timestamp(secs, 0)
+        .map(|dt| dt.with_timezone(&chrono::Local).format("%H:%M").to_string())
+        .unwrap_or_else(|| "اکنون".to_string())
+}
+
 pub fn normalize_ir_phone(input: &str) -> Result<String, String> {
     let digits: String = input.chars().filter(|c| c.is_ascii_digit()).collect();
     if digits.starts_with("98") && digits.len() == 12 {
@@ -361,17 +491,7 @@ fn build_eitaa_user_dialogs(name: &str) -> Vec<ChatDialog> {
         online: true,
         subtitle: name.to_string(),
         bio: "فضای ابری شخصی در ایتا بدون ارسال گزارش به etrack.eitaa.com یا Plausible.".to_string(),
-        messages: vec![ChatMessage {
-            id: "ew-1".to_string(),
-            sender: "سپر حریم خصوصی ایتا".to_string(),
-            text: "اتصال به سرورهای DC ایتا برقرار شد. گزارش خطای Sentry (etrack.eitaa.com)، Plausible و RPCهای تبلیغاتی statAd / crashReport مسدود هستند.".to_string(),
-            time: "اکنون".to_string(),
-            outgoing: false,
-            status: "read".to_string(),
-            reply_to: None,
-            reactions: vec![ReactionItem { emoji: "🛡️".to_string(), count: 1, me: true }],
-            views: None,
-        }],
+        messages: vec![],
     }]
 }
 
@@ -455,32 +575,6 @@ fn build_eitaa_preview_dialogs() -> Vec<ChatDialog> {
                 status: "read".to_string(),
                 reply_to: None,
                 reactions: vec![ReactionItem { emoji: "🛡️".to_string(), count: 12, me: false }],
-                views: None,
-            }],
-        },
-        ChatDialog {
-            id: "dm-maryam".to_string(),
-            title: "مریم محمدی".to_string(),
-            category: "private".to_string(),
-            avatar_initials: "مم".to_string(),
-            avatar_color: "#FB8C00".to_string(),
-            last_message: "طراحی ستون سوم اطلاعات گفتگو خیلی کاربردی شده".to_string(),
-            last_time: "دیروز".to_string(),
-            unread: 0,
-            pinned: false,
-            verified: false,
-            online: true,
-            subtitle: "آنلاین".to_string(),
-            bio: "طراح محصول و رابط کاربری".to_string(),
-            messages: vec![ChatMessage {
-                id: "ed1".to_string(),
-                sender: "مریم محمدی".to_string(),
-                text: "طراحی ستون سوم اطلاعات گفتگو و فهرست پوشه‌ها خیلی روان و کاربردی شده!".to_string(),
-                time: "دیروز".to_string(),
-                outgoing: false,
-                status: "read".to_string(),
-                reply_to: None,
-                reactions: vec![],
                 views: None,
             }],
         },

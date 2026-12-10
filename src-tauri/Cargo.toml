@@ -9,6 +9,10 @@ edition = "2021"
 name = "eitaa_client_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
+[features]
+default = ["custom-protocol"]
+custom-protocol = ["tauri/custom-protocol"]
+
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 
@@ -23,6 +27,7 @@ rand = "0.8"
 dirs = "6"
 chrono = { version = "0.4", features = ["serde"] }
 hex = "0.4"
+flate2 = "1"
 
 [profile.release]
 opt-level = 3
