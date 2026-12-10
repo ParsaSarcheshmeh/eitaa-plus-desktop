@@ -1,7 +1,7 @@
 {
-  "name": "Eitaa Client — Privacy Messenger",
-  "short_name": "Eitaa Privacy",
-  "description": "Zero-telemetry native desktop & mobile client for Eitaa with Living UI, EXIF stripper, and Anti-Delete Vault.",
+  "name": "Eitaa Plus — Privacy Messenger",
+  "short_name": "Eitaa Plus",
+  "description": "Unofficial privacy-first desktop & mobile client for Eitaa messenger with Editorial Paper UI, zero-telemetry Rust core, EXIF stripper, and Anti-Delete Vault.",
   "start_url": "/",
   "display": "standalone",
   "orientation": "portrait",

@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "Eitaa Client",
-  "version": "0.1.0",
-  "identifier": "ir.unofficial.eitaaclient",
+  "productName": "Eitaa Plus",
+  "version": "1.0.0",
+  "identifier": "ir.unofficial.eitaaplus",
   "build": {
     "beforeDevCommand": "npm run dev",
     "devUrl": "http://localhost:1422",
@@ -13,7 +13,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "ایتا — Eitaa Client (Zero Telemetry)",
+        "title": "ایتا پلاس — Eitaa Plus (Zero Telemetry)",
         "width": 1240,
         "height": 820,
         "minWidth": 340,
