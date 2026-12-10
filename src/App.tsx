@@ -232,7 +232,7 @@ export function App() {
   // Mobile App Mode, Master-Detail Slide, Gestures & Screen-Capture Protection
   const [isNativeMobile, setIsNativeMobile] = useState(false);
   const [isNarrowViewport, setIsNarrowViewport] = useState(
-    () => typeof window !== 'undefined' && window.innerWidth <= 820,
+    () => typeof window !== 'undefined' && window.innerWidth <= 760,
   );
   const [mobilePreview, setMobilePreview] = useState(false);
   const [mobileInChat, setMobileInChat] = useState(false);
@@ -250,7 +250,7 @@ export function App() {
         if (plat === 'android' || plat === 'ios') setIsNativeMobile(true);
       })
       .catch(() => {});
-    const onResize = () => setIsNarrowViewport(window.innerWidth <= 820);
+    const onResize = () => setIsNarrowViewport(window.innerWidth <= 760);
     window.addEventListener('resize', onResize);
     return () => window.removeEventListener('resize', onResize);
   }, []);
@@ -1285,6 +1285,7 @@ export function App() {
   const activeChatVault = activeChat ? vault[activeChat.id] : undefined;
   const activeScheduled = activeChat ? scheduledQueue.filter((s) => s.chatId === activeChat.id) : [];
   const mobileClass = isMobileLayout ? 'mobile-mode' : '';
+  const nativeMobileClass = isNativeMobile ? 'native-mobile' : '';
   const mobilePreviewClass = mobilePreview && !isNativeMobile && !isNarrowViewport ? 'mobile-preview-desktop' : '';
 
   const handleMobileTab = (tab: MobileTab) => {
@@ -1303,7 +1304,7 @@ export function App() {
   };
 
   return (
-    <div className={`app-frame ${animClass} ${hoverClass} ${blurClass} ${streamerClass} ${spoilerClass} ${mobileClass} ${mobilePreviewClass}`}>
+    <div className={`app-frame ${animClass} ${hoverClass} ${blurClass} ${streamerClass} ${spoilerClass} ${mobileClass} ${nativeMobileClass} ${mobilePreviewClass}`}>
       <TitleBar
         title="ایتا دسکتاپ — Eitaa Client"
         blockedCount={privacy?.blocked_count}

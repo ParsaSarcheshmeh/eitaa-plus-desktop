@@ -16,8 +16,8 @@
         "title": "ایتا — Eitaa Client (Zero Telemetry)",
         "width": 1240,
         "height": 820,
-        "minWidth": 900,
-        "minHeight": 600,
+        "minWidth": 340,
+        "minHeight": 440,
         "resizable": true,
         "decorations": false,
         "center": true
