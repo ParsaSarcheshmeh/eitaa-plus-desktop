@@ -1,4 +1,5 @@
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use std::fs;
 use std::path::PathBuf;
 
@@ -6,10 +7,19 @@ use std::path::PathBuf;
 #[serde(default)]
 pub struct AppPreferences {
     pub accent_color: String,
+    pub bubble_theme: String,
     pub wallpaper: String,
+    pub wallpaper_opacity: u8,
+    pub font_family: String,
     pub font_size: u8,
     pub bubble_radius: u8,
     pub compact_mode: bool,
+    pub animations_enabled: bool,
+    pub show_hover_tools: bool,
+    pub show_titlebar_status: bool,
+    pub privacy_blur: bool,
+    pub guard_links: bool,
+    pub auto_lock_mins: u32,
     pub send_on_enter: bool,
     pub sound_enabled: bool,
 }
@@ -18,10 +28,19 @@ impl Default for AppPreferences {
     fn default() -> Self {
         Self {
             accent_color: "#ff7634".to_string(),
-            wallpaper: "clean".to_string(),
+            bubble_theme: "brand".to_string(),
+            wallpaper: "lines".to_string(),
+            wallpaper_opacity: 7,
+            font_family: "vazirmatn".to_string(),
             font_size: 14,
             bubble_radius: 16,
             compact_mode: false,
+            animations_enabled: true,
+            show_hover_tools: true,
+            show_titlebar_status: true,
+            privacy_blur: false,
+            guard_links: true,
+            auto_lock_mins: 0,
             send_on_enter: true,
             sound_enabled: true,
         }
@@ -39,6 +58,7 @@ pub struct StoredSession {
     pub display_name: Option<String>,
     pub ghost_mode: bool,
     pub strip_fingerprints: bool,
+    pub has_pin: bool,
     pub theme: String,
     pub prefs: AppPreferences,
 }
@@ -54,6 +74,7 @@ impl Default for StoredSession {
             display_name: None,
             ghost_mode: true,
             strip_fingerprints: true,
+            has_pin: false,
             theme: "light".to_string(),
             prefs: AppPreferences::default(),
         }
@@ -63,6 +84,65 @@ impl Default for StoredSession {
 fn config_dir() -> Result<PathBuf, String> {
     let base = dirs::config_dir().ok_or_else(|| "Cannot determine config directory".to_string())?;
     Ok(base.join("eitaa-client-privacy"))
+}
+
+fn pin_path() -> Result<PathBuf, String> {
+    Ok(config_dir()?.join("pin.lock"))
+}
+
+fn apply_private_perms(path: &PathBuf) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = fs::set_permissions(path, fs::Permissions::from_mode(0o600));
+    }
+    #[cfg(not(unix))]
+    let _ = path;
+}
+
+fn hash_pin_salted(salt: &str, pin: &str) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(format!("eitaa-client:{salt}:{pin}").as_bytes());
+    hex::encode(hasher.finalize())
+}
+
+pub fn set_pin_secret(pin: Option<&str>) -> Result<bool, String> {
+    let dir = config_dir()?;
+    fs::create_dir_all(&dir).map_err(|e| format!("Failed creating config dir: {e}"))?;
+    let p_path = pin_path()?;
+    match pin {
+        Some(raw) => {
+            let trimmed = raw.trim();
+            if trimmed.len() < 4 {
+                return Err("رمز عبور باید حداقل ۴ کاراکتر باشد".to_string());
+            }
+            let salt_bytes: [u8; 16] = rand::random();
+            let salt = hex::encode(salt_bytes);
+            let digest = hash_pin_salted(&salt, trimmed);
+            fs::write(&p_path, format!("{salt}:{digest}")).map_err(|e| e.to_string())?;
+            apply_private_perms(&p_path);
+            Ok(true)
+        }
+        None => {
+            if p_path.exists() {
+                let _ = fs::remove_file(&p_path);
+            }
+            Ok(false)
+        }
+    }
+}
+
+pub fn verify_pin_secret(pin: &str) -> bool {
+    let Ok(p_path) = pin_path() else {
+        return false;
+    };
+    let Ok(content) = fs::read_to_string(p_path) else {
+        return true;
+    };
+    let Some((salt, expected)) = content.trim().split_once(':') else {
+        return false;
+    };
+    hash_pin_salted(salt, pin.trim()) == expected
 }
 
 pub fn load_session() -> StoredSession {
@@ -76,6 +156,7 @@ pub fn load_session() -> StoredSession {
     if s.imei.is_empty() {
         s.imei = generate_anon_imei();
     }
+    s.has_pin = pin_path().map(|p| p.exists()).unwrap_or(false);
     s
 }
 
@@ -85,12 +166,7 @@ pub fn save_session(session: &StoredSession) -> Result<(), String> {
     let path = dir.join("session.json");
     let json = serde_json::to_string_pretty(session).map_err(|e| e.to_string())?;
     fs::write(&path, json).map_err(|e| format!("Failed writing session: {e}"))?;
-
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = fs::set_permissions(&path, fs::Permissions::from_mode(0o600));
-    }
+    apply_private_perms(&path);
     Ok(())
 }
 
