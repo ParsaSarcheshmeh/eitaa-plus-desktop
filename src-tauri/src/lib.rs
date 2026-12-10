@@ -72,6 +72,7 @@ pub fn run() {
             commands::open_eitaa_web_window,
             commands::get_platform_info,
             commands::set_content_protection,
+            commands::set_window_icon_png,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Eitaa Client");
