@@ -1,6 +1,7 @@
 //! Pure-Rust TL binary codec & Eitaa `eitaaObject` transport wrapper (`layer = 135`, `flags = 128`).
 #![allow(dead_code)]
 
+use base64::{engine::general_purpose::STANDARD as B64, Engine as _};
 use flate2::read::GzDecoder;
 use std::collections::HashMap;
 use std::io::Read;
@@ -38,9 +39,55 @@ pub const TL_MESSAGES_MESSAGES_SLICE: i32 = 978_610_270;
 pub const TL_MESSAGES_CHANNEL_MESSAGES: i32 = 1_682_413_576;
 pub const TL_DIALOG: i32 = 739_712_882;
 pub const TL_MESSAGE: i32 = -2_049_520_670;
+pub const TL_MESSAGE_SERVICE: i32 = 721_967_202;
+pub const TL_MESSAGE_FWD_HEADER: i32 = 1_601_666_510;
+pub const TL_MESSAGE_REPLY_HEADER: i32 = -1_495_959_709;
+pub const TL_MESSAGE_MEDIA_EMPTY: i32 = 1_038_967_584;
+pub const TL_MESSAGE_MEDIA_PHOTO: i32 = 1_766_936_791;
+pub const TL_MESSAGE_MEDIA_DOCUMENT: i32 = -1_666_158_377;
+pub const TL_MESSAGE_MEDIA_GEO: i32 = 1_457_575_028;
+pub const TL_MESSAGE_MEDIA_CONTACT: i32 = 1_882_335_561;
+pub const TL_MESSAGE_MEDIA_WEB_PAGE: i32 = -1_557_277_184;
+pub const TL_MESSAGE_MEDIA_VENUE: i32 = 784_356_159;
+pub const TL_MESSAGE_MEDIA_POLL: i32 = 1_272_375_192;
+pub const TL_MESSAGE_MEDIA_DICE: i32 = 1_065_280_907;
+pub const TL_PHOTO: i32 = -82_216_347;
+pub const TL_PHOTO_SIZE_EMPTY: i32 = 236_446_268;
+pub const TL_PHOTO_SIZE: i32 = 1_976_012_384;
+pub const TL_PHOTO_SIZE_LEGACY: i32 = 2_009_052_699;
+pub const TL_PHOTO_CACHED_SIZE: i32 = 35_527_382;
+pub const TL_PHOTO_CACHED_SIZE_LEGACY: i32 = -374_917_894;
+pub const TL_PHOTO_STRIPPED_SIZE: i32 = -525_288_402;
+pub const TL_PHOTO_SIZE_PROGRESSIVE: i32 = -96_535_659;
+pub const TL_DOCUMENT: i32 = 512_177_195;
+pub const TL_DOCUMENT_BIG: i32 = -1_881_881_384;
+pub const TL_DOCUMENT_LEGACY: i32 = -2_027_738_169;
+pub const TL_DOCUMENT_ATTR_IMAGE_SIZE: i32 = 1_815_593_308;
+pub const TL_DOCUMENT_ATTR_ANIMATED: i32 = 297_109_817;
+pub const TL_DOCUMENT_ATTR_STICKER: i32 = 1_662_637_586;
+pub const TL_DOCUMENT_ATTR_VIDEO: i32 = 250_621_158;
+pub const TL_DOCUMENT_ATTR_AUDIO: i32 = -1_739_392_570;
+pub const TL_DOCUMENT_ATTR_FILENAME: i32 = 358_154_344;
+pub const TL_DOCUMENT_ATTR_HAS_STICKERS: i32 = -1_744_710_921;
 pub const TL_USER: i32 = -321_753_653;
 pub const TL_CHAT: i32 = 1_103_884_886;
 pub const TL_CHANNEL: i32 = -2_107_528_095;
+pub const TL_USER_PROFILE_PHOTO: i32 = 1_775_479_590;
+pub const TL_CHAT_PHOTO: i32 = -770_990_276;
+pub const TL_CHAT_PHOTO_EMPTY: i32 = 935_395_612;
+pub const TL_FILE_LOCATION: i32 = 1_406_570_614;
+pub const TL_FILE_LOCATION_DEPRECATED: i32 = -1_132_476_723;
+pub const TL_UPLOAD_GET_FILE: i32 = -1_319_462_148;
+pub const TL_UPLOAD_FILE: i32 = 157_948_117;
+pub const TL_INPUT_PEER_PHOTO_FILE_LOCATION: i32 = 925_204_121;
+pub const TL_INPUT_PHOTO_FILE_LOCATION: i32 = 1_075_322_878;
+pub const TL_INPUT_DOCUMENT_FILE_LOCATION: i32 = -1_160_743_548;
+pub const TL_GEO_POINT: i32 = -1_297_942_941;
+pub const TL_GEO_POINT_84: i32 = 541_710_092;
+pub const TL_ACTION_CHAT_CREATE: i32 = -1_119_368_275;
+pub const TL_ACTION_CHAT_EDIT_TITLE: i32 = -1_247_687_078;
+pub const TL_ACTION_CHAT_EDIT_PHOTO: i32 = 2_144_015_272;
+pub const TL_ACTION_PIN_MESSAGE: i32 = -1_799_538_451;
 
 #[derive(Default)]
 pub struct TlWriter {
@@ -121,6 +168,15 @@ impl<'a> TlReader<'a> {
             return Err("TL EOF reading i64".to_string());
         }
         let v = i64::from_le_bytes(self.data[self.pos..self.pos + 8].try_into().unwrap());
+        self.pos += 8;
+        Ok(v)
+    }
+
+    pub fn read_f64(&mut self) -> Result<f64, String> {
+        if self.pos + 8 > self.data.len() {
+            return Err("TL EOF reading f64".to_string());
+        }
+        let v = f64::from_le_bytes(self.data[self.pos..self.pos + 8].try_into().unwrap());
         self.pos += 8;
         Ok(v)
     }
@@ -318,8 +374,29 @@ pub struct ParsedTlPeer {
     pub id: i64,
     pub access_hash: i64,
     pub title: String,
+    pub username: Option<String>,
     pub verified: bool,
+    pub is_bot: bool,
     pub is_broadcast: bool,
+    pub avatar_photo_id: Option<i64>,
+    pub avatar_dc_id: Option<i32>,
+    pub avatar_volume_id: Option<i64>,
+    pub avatar_local_id: Option<i32>,
+}
+
+#[derive(Debug, Clone)]
+pub struct ParsedTlMedia {
+    pub kind: String, // "photo" | "video" | "voice" | "audio" | "gif" | "sticker" | "document"
+    pub id: i64,
+    pub access_hash: i64,
+    pub file_ref_b64: String,
+    pub dc_id: i32,
+    pub size: i64,
+    pub file_name: String,
+    pub mime_type: String,
+    pub thumb_size: String,
+    pub thumb_data_url: Option<String>,
+    pub duration_secs: Option<i32>,
 }
 
 #[derive(Debug, Clone)]
@@ -331,10 +408,96 @@ pub struct ParsedTlMsg {
     pub sender_id: i64,
     pub date: i32,
     pub text: String,
+    pub fwd_from_name: Option<String>,
+    pub reply_to_msg_id: Option<i32>,
+    pub media: Option<ParsedTlMedia>,
     pub views: Option<i32>,
 }
 
-/// Scans an unwrapped TL response (`messages.dialogs` / `messages.messages`) for embedded `User`, `Chat`, `Channel`, and `Message` constructors.
+pub fn encode_upload_get_photo(
+    id: i64,
+    access_hash: i64,
+    file_reference: &[u8],
+    thumb_size: &str,
+    offset: i32,
+    limit: i32,
+) -> Vec<u8> {
+    let mut w = TlWriter::new();
+    w.write_i32(TL_UPLOAD_GET_FILE);
+    w.write_i32(0); // flags
+    w.write_i32(TL_INPUT_PHOTO_FILE_LOCATION);
+    w.write_i64(id);
+    w.write_i64(access_hash);
+    w.write_bytes(file_reference);
+    w.write_string(thumb_size);
+    w.write_i32(offset);
+    w.write_i32(limit);
+    w.into_bytes()
+}
+
+pub fn encode_upload_get_document(
+    id: i64,
+    access_hash: i64,
+    file_reference: &[u8],
+    thumb_size: &str,
+    offset: i32,
+    limit: i32,
+) -> Vec<u8> {
+    let mut w = TlWriter::new();
+    w.write_i32(TL_UPLOAD_GET_FILE);
+    w.write_i32(0); // flags
+    w.write_i32(TL_INPUT_DOCUMENT_FILE_LOCATION);
+    w.write_i64(id);
+    w.write_i64(access_hash);
+    w.write_bytes(file_reference);
+    w.write_string(thumb_size);
+    w.write_i32(offset);
+    w.write_i32(limit);
+    w.into_bytes()
+}
+
+pub fn encode_upload_get_avatar(
+    peer_kind: &str,
+    peer_id: i64,
+    peer_hash: i64,
+    photo_id: i64,
+    volume_id: i64,
+    local_id: i32,
+    offset: i32,
+    limit: i32,
+) -> Vec<u8> {
+    let mut w = TlWriter::new();
+    w.write_i32(TL_UPLOAD_GET_FILE);
+    w.write_i32(0); // flags
+    w.write_i32(TL_INPUT_PEER_PHOTO_FILE_LOCATION);
+    w.write_i32(0); // small avatar
+    write_input_peer(&mut w, peer_kind, peer_id, peer_hash);
+    w.write_i64(photo_id);
+    w.write_i64(volume_id);
+    w.write_i32(local_id);
+    w.write_i32(offset);
+    w.write_i32(limit);
+    w.into_bytes()
+}
+
+pub fn decode_upload_file_bytes(raw_bytes: &[u8]) -> Result<Vec<u8>, String> {
+    let bytes = unwrap_gzip_if_needed(raw_bytes);
+    let mut r = TlReader::new(&bytes);
+    let ctor = r.read_i32()?;
+    if ctor == TL_RPC_ERROR {
+        let code = r.read_i32().unwrap_or(500);
+        let msg = r.read_string().unwrap_or_else(|_| "RPC_ERROR".to_string());
+        return Err(format!("خطای فایل ایتا ({code}): {msg}"));
+    }
+    if ctor != TL_UPLOAD_FILE {
+        return Err(format!("ساختار فایل ایتا نامعتبر ({ctor})"));
+    }
+    let _file_type_ctor = r.read_i32()?;
+    let _mtime = r.read_i32()?;
+    r.read_bytes()
+}
+
+/// Scans an unwrapped TL response (`messages.dialogs` / `messages.messages`) for embedded `User`, `Chat`, `Channel`, `Message`, and `MessageService` constructors.
 pub fn scan_tl_entities_and_messages(raw_bytes: &[u8]) -> (HashMap<(String, i64), ParsedTlPeer>, Vec<ParsedTlMsg>) {
     let bytes = unwrap_gzip_if_needed(raw_bytes);
     let mut peers: HashMap<(String, i64), ParsedTlPeer> = HashMap::new();
@@ -359,6 +522,10 @@ pub fn scan_tl_entities_and_messages(raw_bytes: &[u8]) -> (HashMap<(String, i64)
             if let Some(m) = try_parse_message(&bytes[pos..]) {
                 msgs.push(m);
             }
+        } else if ctor == TL_MESSAGE_SERVICE {
+            if let Some(m) = try_parse_message_service(&bytes[pos..]) {
+                msgs.push(m);
+            }
         }
         pos += 4;
     }
@@ -376,6 +543,40 @@ fn read_peer(r: &mut TlReader<'_>) -> Option<(String, i64)> {
     }
 }
 
+fn skip_or_read_file_location(r: &mut TlReader<'_>) -> Option<(i32, i64, i32)> {
+    let ctor = r.read_i32().ok()?;
+    match ctor {
+        TL_FILE_LOCATION => {
+            let dc_id = r.read_i32().ok()?;
+            let vol = r.read_i64().ok()?;
+            let local = r.read_i32().ok()?;
+            let _secret = r.read_i64().ok()?;
+            Some((dc_id, vol, local))
+        }
+        TL_FILE_LOCATION_DEPRECATED => {
+            let vol = r.read_i64().ok()?;
+            let local = r.read_i32().ok()?;
+            Some((1, vol, local))
+        }
+        _ => None,
+    }
+}
+
+fn read_profile_or_chat_photo(r: &mut TlReader<'_>) -> Option<(i64, i32, i64, i32)> {
+    let ctor = r.read_i32().ok()?;
+    match ctor {
+        TL_USER_PROFILE_PHOTO | TL_CHAT_PHOTO => {
+            let _flags = r.read_i32().ok()?;
+            let photo_id = r.read_i64().ok()?;
+            let (_dc_s, vol_s, local_s) = skip_or_read_file_location(r)?;
+            let _ = skip_or_read_file_location(r)?; // photo_big
+            let dc_id = r.read_i32().ok()?;
+            Some((photo_id, dc_id, vol_s, local_s))
+        }
+        _ => None,
+    }
+}
+
 fn try_parse_user(slice: &[u8]) -> Option<ParsedTlPeer> {
     let mut r = TlReader::new(slice);
     if r.read_i32().ok()? != TL_USER {
@@ -388,14 +589,43 @@ fn try_parse_user(slice: &[u8]) -> Option<ParsedTlPeer> {
     let access_hash = if flags & 1 != 0 { r.read_i64().ok()? } else { 0 };
     let first = if flags & 2 != 0 { r.read_string().ok()? } else { String::new() };
     let last = if flags & 4 != 0 { r.read_string().ok()? } else { String::new() };
+    let username = if flags & 8 != 0 {
+        r.read_string().ok().filter(|s| !s.is_empty())
+    } else {
+        None
+    };
+    if flags & 16 != 0 {
+        let _phone = r.read_string().ok()?;
+    }
+    let (avatar_photo_id, avatar_dc_id, avatar_volume_id, avatar_local_id) = if flags & 32 != 0 {
+        match read_profile_or_chat_photo(&mut r) {
+            Some((pid, dc, vol, loc)) => (Some(pid), Some(dc), Some(vol), Some(loc)),
+            None => (None, None, None, None),
+        }
+    } else {
+        (None, None, None, None)
+    };
     let title = format!("{first} {last}").trim().to_string();
     Some(ParsedTlPeer {
         kind: "user".to_string(),
         id,
         access_hash,
-        title: if title.is_empty() { format!("کاربر {id}") } else { title },
+        title: if title.is_empty() {
+            username
+                .as_ref()
+                .map(|u| format!("@{u}"))
+                .unwrap_or_else(|| format!("کاربر {id}"))
+        } else {
+            title
+        },
+        username,
         verified: (flags & (1 << 17)) != 0,
+        is_bot: (flags & (1 << 14)) != 0,
         is_broadcast: false,
+        avatar_photo_id,
+        avatar_dc_id,
+        avatar_volume_id,
+        avatar_local_id,
     })
 }
 
@@ -407,13 +637,24 @@ fn try_parse_chat(slice: &[u8]) -> Option<ParsedTlPeer> {
     let _flags = r.read_i32().ok()?;
     let id = r.read_i64().ok()?;
     let title = r.read_string().ok()?;
+    let (avatar_photo_id, avatar_dc_id, avatar_volume_id, avatar_local_id) =
+        match read_profile_or_chat_photo(&mut r) {
+            Some((pid, dc, vol, loc)) => (Some(pid), Some(dc), Some(vol), Some(loc)),
+            None => (None, None, None, None),
+        };
     Some(ParsedTlPeer {
         kind: "chat".to_string(),
         id,
         access_hash: 0,
         title,
+        username: None,
         verified: false,
+        is_bot: false,
         is_broadcast: false,
+        avatar_photo_id,
+        avatar_dc_id,
+        avatar_volume_id,
+        avatar_local_id,
     })
 }
 
@@ -426,14 +667,424 @@ fn try_parse_channel(slice: &[u8]) -> Option<ParsedTlPeer> {
     let id = r.read_i64().ok()?;
     let access_hash = if flags & (1 << 13) != 0 { r.read_i64().ok()? } else { 0 };
     let title = r.read_string().ok()?;
+    let username = if flags & (1 << 6) != 0 {
+        r.read_string().ok().filter(|s| !s.is_empty())
+    } else {
+        None
+    };
+    let (avatar_photo_id, avatar_dc_id, avatar_volume_id, avatar_local_id) =
+        match read_profile_or_chat_photo(&mut r) {
+            Some((pid, dc, vol, loc)) => (Some(pid), Some(dc), Some(vol), Some(loc)),
+            None => (None, None, None, None),
+        };
     Some(ParsedTlPeer {
         kind: "channel".to_string(),
         id,
         access_hash,
         title,
+        username,
         verified: (flags & (1 << 7)) != 0,
+        is_bot: false,
         is_broadcast: (flags & (1 << 5)) != 0,
+        avatar_photo_id,
+        avatar_dc_id,
+        avatar_volume_id,
+        avatar_local_id,
     })
+}
+
+fn skip_fwd_header(r: &mut TlReader<'_>) -> Option<Option<String>> {
+    let ctor = r.read_i32().ok()?;
+    if ctor != TL_MESSAGE_FWD_HEADER {
+        return None;
+    }
+    let f = r.read_i32().ok()? as u32;
+    let from_peer = if f & (1 << 0) != 0 { read_peer(r) } else { None };
+    let from_name = if f & (1 << 5) != 0 { r.read_string().ok() } else { None };
+    let _date = r.read_i32().ok()?;
+    if f & (1 << 2) != 0 {
+        let _channel_post = r.read_i32().ok()?;
+    }
+    if f & (1 << 3) != 0 {
+        let _post_author = r.read_string().ok()?;
+    }
+    if f & (1 << 4) != 0 {
+        let _ = read_peer(r)?;
+        let _saved_msg_id = r.read_i32().ok()?;
+    }
+    if f & (1 << 6) != 0 {
+        let _psa = r.read_string().ok()?;
+    }
+    let display = from_name.filter(|s| !s.is_empty()).or_else(|| {
+        from_peer.map(|(k, id)| match k.as_str() {
+            "channel" => format!("کانال #{id}"),
+            _ => format!("کاربر #{id}"),
+        })
+    });
+    Some(display)
+}
+
+fn read_reply_header(r: &mut TlReader<'_>) -> Option<i32> {
+    let ctor = r.read_i32().ok()?;
+    if ctor != TL_MESSAGE_REPLY_HEADER {
+        return None;
+    }
+    let rf = r.read_i32().ok()? as u32;
+    let reply_to_msg_id = r.read_i32().ok()?;
+    if rf & (1 << 0) != 0 {
+        let _ = read_peer(r)?;
+    }
+    if rf & (1 << 1) != 0 {
+        let _top = r.read_i32().ok()?;
+    }
+    Some(reply_to_msg_id)
+}
+
+fn read_photo_sizes(r: &mut TlReader<'_>) -> (Option<String>, String) {
+    let mut cached_thumb: Option<String> = None;
+    let mut best_type = String::new();
+    let vec_ctor = r.read_i32().unwrap_or(0);
+    if vec_ctor != TL_VECTOR {
+        return (None, best_type);
+    }
+    let count = r.read_i32().unwrap_or(0).clamp(0, 16) as usize;
+    for _ in 0..count {
+        let sc = match r.read_i32() {
+            Ok(c) => c,
+            Err(_) => break,
+        };
+        match sc {
+            TL_PHOTO_SIZE_EMPTY => {
+                let _ = r.read_string();
+            }
+            TL_PHOTO_SIZE => {
+                if let Ok(t) = r.read_string() {
+                    best_type = t;
+                }
+                let _w = r.read_i32();
+                let _h = r.read_i32();
+                let _sz = r.read_i32();
+            }
+            TL_PHOTO_SIZE_LEGACY => {
+                if let Ok(t) = r.read_string() {
+                    best_type = t;
+                }
+                let _ = skip_or_read_file_location(r);
+                let _w = r.read_i32();
+                let _h = r.read_i32();
+                let _sz = r.read_i32();
+            }
+            TL_PHOTO_CACHED_SIZE => {
+                let _ = r.read_string();
+                let _w = r.read_i32();
+                let _h = r.read_i32();
+                if let Ok(bytes) = r.read_bytes() {
+                    if !bytes.is_empty() && cached_thumb.is_none() {
+                        cached_thumb = Some(format!("data:image/jpeg;base64,{}", B64.encode(&bytes)));
+                    }
+                }
+            }
+            TL_PHOTO_CACHED_SIZE_LEGACY => {
+                let _ = r.read_string();
+                let _ = skip_or_read_file_location(r);
+                let _w = r.read_i32();
+                let _h = r.read_i32();
+                if let Ok(bytes) = r.read_bytes() {
+                    if !bytes.is_empty() && cached_thumb.is_none() {
+                        cached_thumb = Some(format!("data:image/jpeg;base64,{}", B64.encode(&bytes)));
+                    }
+                }
+            }
+            TL_PHOTO_STRIPPED_SIZE => {
+                let _ = r.read_string();
+                let _ = r.read_bytes();
+            }
+            TL_PHOTO_SIZE_PROGRESSIVE => {
+                if let Ok(t) = r.read_string() {
+                    best_type = t;
+                }
+                let _w = r.read_i32();
+                let _h = r.read_i32();
+                if r.read_i32().unwrap_or(0) == TL_VECTOR {
+                    let n = r.read_i32().unwrap_or(0).clamp(0, 16);
+                    for _ in 0..n {
+                        let _ = r.read_i32();
+                    }
+                }
+            }
+            _ => break,
+        }
+    }
+    (cached_thumb, best_type)
+}
+
+fn parse_tl_media(r: &mut TlReader<'_>) -> (Option<ParsedTlMedia>, Option<String>) {
+    let Ok(m_ctor) = r.read_i32() else {
+        return (None, None);
+    };
+    match m_ctor {
+        TL_MESSAGE_MEDIA_EMPTY => (None, None),
+        TL_MESSAGE_MEDIA_PHOTO => {
+            let mf = r.read_i32().unwrap_or(0) as u32;
+            if mf & 1 == 0 {
+                return (None, Some("📷 تصویر".to_string()));
+            }
+            if r.read_i32().ok() != Some(TL_PHOTO) {
+                return (None, Some("📷 تصویر".to_string()));
+            }
+            let pf = r.read_i32().unwrap_or(0) as u32;
+            let Ok(id) = r.read_i64() else {
+                return (None, Some("📷 تصویر".to_string()));
+            };
+            let Ok(access_hash) = r.read_i64() else {
+                return (None, Some("📷 تصویر".to_string()));
+            };
+            let file_ref = r.read_bytes().unwrap_or_default();
+            let _date = r.read_i32().unwrap_or(0);
+            let (thumb_data_url, best_type) = read_photo_sizes(r);
+            if pf & 2 != 0 {
+                // video_sizes vector - we only need dc_id afterward if readable; fallback dc 1
+                return (
+                    Some(ParsedTlMedia {
+                        kind: "photo".to_string(),
+                        id,
+                        access_hash,
+                        file_ref_b64: B64.encode(&file_ref),
+                        dc_id: 1,
+                        size: 0,
+                        file_name: format!("photo_{id}.jpg"),
+                        mime_type: "image/jpeg".to_string(),
+                        thumb_size: if best_type.is_empty() { "x".to_string() } else { best_type },
+                        thumb_data_url,
+                        duration_secs: None,
+                    }),
+                    None,
+                );
+            }
+            let dc_id = r.read_i32().unwrap_or(1);
+            (
+                Some(ParsedTlMedia {
+                    kind: "photo".to_string(),
+                    id,
+                    access_hash,
+                    file_ref_b64: B64.encode(&file_ref),
+                    dc_id,
+                    size: 0,
+                    file_name: format!("photo_{id}.jpg"),
+                    mime_type: "image/jpeg".to_string(),
+                    thumb_size: if best_type.is_empty() { "x".to_string() } else { best_type },
+                    thumb_data_url,
+                    duration_secs: None,
+                }),
+                None,
+            )
+        }
+        TL_MESSAGE_MEDIA_DOCUMENT => {
+            let mf = r.read_i32().unwrap_or(0) as u32;
+            if mf & 1 == 0 {
+                return (None, Some("📎 فایل ضمیمه".to_string()));
+            }
+            let doc_ctor = r.read_i32().unwrap_or(0);
+            if doc_ctor != TL_DOCUMENT && doc_ctor != TL_DOCUMENT_BIG && doc_ctor != TL_DOCUMENT_LEGACY {
+                return (None, Some("📎 فایل ضمیمه".to_string()));
+            }
+            let df = if doc_ctor != TL_DOCUMENT_LEGACY {
+                r.read_i32().unwrap_or(0) as u32
+            } else {
+                0
+            };
+            let Ok(id) = r.read_i64() else {
+                return (None, Some("📎 فایل".to_string()));
+            };
+            let Ok(access_hash) = r.read_i64() else {
+                return (None, Some("📎 فایل".to_string()));
+            };
+            let file_ref = if doc_ctor != TL_DOCUMENT_LEGACY {
+                r.read_bytes().unwrap_or_default()
+            } else {
+                Vec::new()
+            };
+            let _date = r.read_i32().unwrap_or(0);
+            let mime_type = r.read_string().unwrap_or_else(|_| "application/octet-stream".to_string());
+            let size = if doc_ctor == TL_DOCUMENT_BIG {
+                r.read_i64().unwrap_or(0)
+            } else {
+                r.read_i32().unwrap_or(0) as i64
+            };
+            let (thumb_data_url, _) = if df & 1 != 0 && df & 2 == 0 {
+                read_photo_sizes(r)
+            } else {
+                (None, String::new())
+            };
+            let dc_id = if df & 2 == 0 && doc_ctor != TL_DOCUMENT_LEGACY {
+                r.read_i32().unwrap_or(1)
+            } else {
+                1
+            };
+
+            let mut kind = if mime_type.starts_with("video/") {
+                "video"
+            } else if mime_type.starts_with("audio/") {
+                "audio"
+            } else if mime_type == "image/gif" {
+                "gif"
+            } else if mime_type == "image/webp" {
+                "sticker"
+            } else if mime_type.starts_with("image/") {
+                "photo"
+            } else {
+                "document"
+            }
+            .to_string();
+            let mut file_name = String::new();
+            let mut duration_secs: Option<i32> = None;
+
+            if r.read_i32().unwrap_or(0) == TL_VECTOR {
+                let attr_count = r.read_i32().unwrap_or(0).clamp(0, 12);
+                for _ in 0..attr_count {
+                    match r.read_i32().unwrap_or(0) {
+                        TL_DOCUMENT_ATTR_IMAGE_SIZE => {
+                            let _ = r.read_i32();
+                            let _ = r.read_i32();
+                        }
+                        TL_DOCUMENT_ATTR_ANIMATED => {
+                            kind = "gif".to_string();
+                        }
+                        TL_DOCUMENT_ATTR_HAS_STICKERS => {}
+                        TL_DOCUMENT_ATTR_FILENAME => {
+                            if let Ok(fname) = r.read_string() {
+                                file_name = fname;
+                            }
+                        }
+                        TL_DOCUMENT_ATTR_VIDEO => {
+                            let _vf = r.read_i32().unwrap_or(0);
+                            if let Ok(d) = r.read_i32() {
+                                duration_secs = Some(d);
+                            }
+                            let _ = r.read_i32();
+                            let _ = r.read_i32();
+                            if kind != "gif" {
+                                kind = "video".to_string();
+                            }
+                        }
+                        TL_DOCUMENT_ATTR_AUDIO => {
+                            let af = r.read_i32().unwrap_or(0) as u32;
+                            if let Ok(d) = r.read_i32() {
+                                duration_secs = Some(d);
+                            }
+                            if af & 1 != 0 {
+                                let _ = r.read_string();
+                            }
+                            if af & 2 != 0 {
+                                let _ = r.read_string();
+                            }
+                            if af & 4 != 0 {
+                                let _ = r.read_bytes();
+                            }
+                            kind = if af & (1 << 10) != 0 {
+                                "voice".to_string()
+                            } else {
+                                "audio".to_string()
+                            };
+                        }
+                        TL_DOCUMENT_ATTR_STICKER => {
+                            let sf = r.read_i32().unwrap_or(0) as u32;
+                            let alt = r.read_string().unwrap_or_default();
+                            if file_name.is_empty() && !alt.is_empty() {
+                                file_name = format!("استیکر {alt}.webp");
+                            }
+                            kind = "sticker".to_string();
+                            if sf & 1 != 0 {
+                                break;
+                            }
+                            break;
+                        }
+                        _ => break,
+                    }
+                }
+            }
+
+            if file_name.is_empty() {
+                let ext = match kind.as_str() {
+                    "video" => "mp4",
+                    "voice" => "ogg",
+                    "audio" => "mp3",
+                    "gif" => "mp4",
+                    "sticker" => "webp",
+                    "photo" => "jpg",
+                    _ => "bin",
+                };
+                file_name = format!("{kind}_{id}.{ext}");
+            }
+
+            (
+                Some(ParsedTlMedia {
+                    kind,
+                    id,
+                    access_hash,
+                    file_ref_b64: B64.encode(&file_ref),
+                    dc_id,
+                    size,
+                    file_name,
+                    mime_type,
+                    thumb_size: String::new(),
+                    thumb_data_url,
+                    duration_secs,
+                }),
+                None,
+            )
+        }
+        TL_MESSAGE_MEDIA_GEO | TL_MESSAGE_MEDIA_VENUE => {
+            if let Ok(gc) = r.read_i32() {
+                if gc == TL_GEO_POINT {
+                    let _gf = r.read_i32();
+                    if let (Ok(lon), Ok(lat)) = (r.read_f64(), r.read_f64()) {
+                        return (None, Some(format!("📍 موقعیت مکانی ({lat:.5}, {lon:.5})")));
+                    }
+                } else if gc == TL_GEO_POINT_84 {
+                    if let (Ok(lon), Ok(lat)) = (r.read_f64(), r.read_f64()) {
+                        return (None, Some(format!("📍 موقعیت مکانی ({lat:.5}, {lon:.5})")));
+                    }
+                }
+            }
+            (None, Some("📍 موقعیت مکانی".to_string()))
+        }
+        TL_MESSAGE_MEDIA_CONTACT => {
+            let phone = r.read_string().unwrap_or_default();
+            let first = r.read_string().unwrap_or_default();
+            let last = r.read_string().unwrap_or_default();
+            let name = format!("{first} {last}").trim().to_string();
+            (
+                None,
+                Some(match (name.is_empty(), phone.is_empty()) {
+                    (false, false) => format!("👤 مخاطب: {name} ({phone})"),
+                    (false, true) => format!("👤 مخاطب: {name}"),
+                    (true, false) => format!("👤 مخاطب: {phone}"),
+                    _ => "👤 مخاطب".to_string(),
+                }),
+            )
+        }
+        TL_MESSAGE_MEDIA_POLL => {
+            let _pid = r.read_i64().unwrap_or(0);
+            let _pf = r.read_i32().unwrap_or(0);
+            let q = r.read_string().unwrap_or_default();
+            (
+                None,
+                Some(if q.trim().is_empty() {
+                    "📊 نظرسنجی".to_string()
+                } else {
+                    format!("📊 نظرسنجی: {}", q.trim())
+                }),
+            )
+        }
+        TL_MESSAGE_MEDIA_DICE => {
+            let val = r.read_i32().unwrap_or(0);
+            let emo = r.read_string().unwrap_or_else(|_| "🎲".to_string());
+            (None, Some(format!("{emo} ({val})")))
+        }
+        TL_MESSAGE_MEDIA_WEB_PAGE => (None, Some("🔗 پیش‌نمایش لینک".to_string())),
+        _ => (None, Some("📎 رسانه".to_string())),
+    }
 }
 
 fn try_parse_message(slice: &[u8]) -> Option<ParsedTlMsg> {
@@ -452,18 +1103,35 @@ fn try_parse_message(slice: &[u8]) -> Option<ParsedTlMsg> {
         0
     };
     let (peer_kind, peer_id) = read_peer(&mut r)?;
-    if flags & (1 << 2) != 0 {
-        // Skip fwd_from header safely only if not present; complex nested structs abort cleanly
-        return None;
-    }
+    let fwd_from_name = if flags & (1 << 2) != 0 {
+        skip_fwd_header(&mut r)?
+    } else {
+        None
+    };
     if flags & (1 << 11) != 0 {
         let _ = r.read_i64().ok()?;
     }
-    if flags & (1 << 3) != 0 {
-        return None;
-    }
+    let reply_to_msg_id = if flags & (1 << 3) != 0 {
+        Some(read_reply_header(&mut r)?)
+    } else {
+        None
+    };
     let date = r.read_i32().ok()?;
-    let text = r.read_string().ok()?;
+    let raw_text = r.read_string().ok()?;
+    let (media, fallback_label) = if flags & (1 << 9) != 0 {
+        parse_tl_media(&mut r)
+    } else {
+        (None, None)
+    };
+
+    let text = if !raw_text.trim().is_empty() {
+        raw_text
+    } else if media.is_some() {
+        String::new()
+    } else {
+        fallback_label.unwrap_or_else(|| "💬 پیام".to_string())
+    };
+
     Some(ParsedTlMsg {
         id,
         out: (flags & (1 << 1)) != 0,
@@ -471,7 +1139,61 @@ fn try_parse_message(slice: &[u8]) -> Option<ParsedTlMsg> {
         peer_id,
         sender_id,
         date,
-        text: if text.is_empty() { "[رسانه]".to_string() } else { text },
+        text,
+        fwd_from_name,
+        reply_to_msg_id,
+        media,
+        views: None,
+    })
+}
+
+fn try_parse_message_service(slice: &[u8]) -> Option<ParsedTlMsg> {
+    let mut r = TlReader::new(slice);
+    if r.read_i32().ok()? != TL_MESSAGE_SERVICE {
+        return None;
+    }
+    let flags = r.read_i32().ok()? as u32;
+    let id = r.read_i32().ok()?;
+    if id <= 0 {
+        return None;
+    }
+    let sender_id = if flags & (1 << 8) != 0 {
+        read_peer(&mut r)?.1
+    } else {
+        0
+    };
+    let (peer_kind, peer_id) = read_peer(&mut r)?;
+    let reply_to_msg_id = if flags & (1 << 3) != 0 {
+        Some(read_reply_header(&mut r)?)
+    } else {
+        None
+    };
+    let date = r.read_i32().ok()?;
+    let action_ctor = r.read_i32().ok()?;
+    let text = match action_ctor {
+        TL_ACTION_CHAT_CREATE => {
+            let t = r.read_string().unwrap_or_default();
+            format!("ℹ️ گروه «{t}» ایجاد شد")
+        }
+        TL_ACTION_CHAT_EDIT_TITLE => {
+            let t = r.read_string().unwrap_or_default();
+            format!("✏️ نام گفتگو به «{t}» تغییر یافت")
+        }
+        TL_ACTION_CHAT_EDIT_PHOTO => "🖼️ تصویر گفتگو به‌روزرسانی شد".to_string(),
+        TL_ACTION_PIN_MESSAGE => "📌 یک پیام سنجاق شد".to_string(),
+        _ => "ℹ️ رویداد گفتگو".to_string(),
+    };
+    Some(ParsedTlMsg {
+        id,
+        out: (flags & (1 << 1)) != 0,
+        peer_kind,
+        peer_id,
+        sender_id,
+        date,
+        text,
+        fwd_from_name: None,
+        reply_to_msg_id,
+        media: None,
         views: None,
     })
 }
@@ -524,5 +1246,33 @@ mod tests {
         assert_eq!(msgs[0].text, "سلام ایتا");
         assert_eq!(msgs[0].peer_id, 999);
         assert!(msgs[0].out);
+    }
+
+    #[test]
+    fn scan_tl_forwarded_and_reply_message_decodes_cleanly() {
+        let mut w = TlWriter::new();
+        w.write_i32(TL_MESSAGE);
+        // out (1<<1) | fwd_from (1<<2) | reply_to (1<<3)
+        w.write_i32((1 << 1) | (1 << 2) | (1 << 3));
+        w.write_i32(101);
+        w.write_i32(TL_PEER_CHANNEL);
+        w.write_i64(555);
+        // MessageFwdHeader with from_name (1<<5)
+        w.write_i32(TL_MESSAGE_FWD_HEADER);
+        w.write_i32(1 << 5);
+        w.write_string("کانال خبر");
+        w.write_i32(1_700_000_000);
+        // MessageReplyHeader
+        w.write_i32(TL_MESSAGE_REPLY_HEADER);
+        w.write_i32(0);
+        w.write_i32(99);
+        w.write_i32(1_700_000_010);
+        w.write_string("پاسخ به خبر فوروارد شده");
+
+        let (_, msgs) = scan_tl_entities_and_messages(&w.into_bytes());
+        assert_eq!(msgs.len(), 1);
+        assert_eq!(msgs[0].fwd_from_name.as_deref(), Some("کانال خبر"));
+        assert_eq!(msgs[0].reply_to_msg_id, Some(99));
+        assert_eq!(msgs[0].text, "پاسخ به خبر فوروارد شده");
     }
 }

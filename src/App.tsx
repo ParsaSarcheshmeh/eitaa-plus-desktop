@@ -2,13 +2,13 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { invoke } from '@tauri-apps/api/core';
 import {
   ArrowDown,
-  BadgeCheck,
   BellOff,
   Bookmark,
   Check,
   CheckCheck,
   ChevronDown,
   ChevronUp,
+  Download,
   Eye,
   Forward,
   Menu,
@@ -27,6 +27,7 @@ import {
   ShieldCheck,
   Smile,
   Trash2,
+  UploadCloud,
   X,
 } from 'lucide-react';
 import { ChatInfoPanel } from './components/ChatInfoPanel';
@@ -35,7 +36,9 @@ import { ForwardModal } from './components/ForwardModal';
 import { LinkGuardModal } from './components/LinkGuardModal';
 import { LockScreen } from './components/LockScreen';
 import { LoginView } from './components/LoginView';
+import { MediaBubble } from './components/MediaBubble';
 import { NavDrawer } from './components/NavDrawer';
+import { PeerAvatar, PeerBadges } from './components/PeerAvatar';
 import { PrivacyDrawer } from './components/PrivacyDrawer';
 import { SettingsModal } from './components/SettingsModal';
 import { TitleBar } from './components/TitleBar';
@@ -105,6 +108,25 @@ function renderRichMessageText(
   });
 }
 
+function playSubtlePop() {
+  try {
+    const ctx = new AudioContext();
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(520, ctx.currentTime);
+    osc.frequency.exponentialRampToValueAtTime(780, ctx.currentTime + 0.055);
+    gain.gain.setValueAtTime(0.035, ctx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.07);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start();
+    osc.stop(ctx.currentTime + 0.075);
+  } catch {
+    // AudioContext optional
+  }
+}
+
 export function App() {
   const [session, setSession] = useState<StoredSession | null>(null);
   const [dialogs, setDialogs] = useState<ChatDialog[]>([]);
@@ -139,8 +161,11 @@ export function App() {
   const [contextMenu, setContextMenu] = useState<ContextMenuState>(null);
   const [loadingChat, setLoadingChat] = useState(false);
   const [showScrollBottom, setShowScrollBottom] = useState(false);
+  const [unreadWhileUp, setUnreadWhileUp] = useState(0);
+  const [isDragOver, setIsDragOver] = useState(false);
   const [locked, setLocked] = useState(false);
   const [pendingUrl, setPendingUrl] = useState<string | null>(null);
+  const [lightbox, setLightbox] = useState<{ src: string; name: string } | null>(null);
   const [toast, setToast] = useState('');
 
   const scrollBoxRef = useRef<HTMLDivElement>(null);
@@ -149,7 +174,10 @@ export function App() {
   const forceBottomUntilRef = useRef<number>(Date.now() + 1800);
   const composerRef = useRef<HTMLTextAreaElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
+  const chatSearchInputRef = useRef<HTMLInputElement>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
   const activeIdRef = useRef('');
+  const syncInFlightRef = useRef(false);
 
   activeIdRef.current = activeId;
 
@@ -165,6 +193,7 @@ export function App() {
       isAtBottomRef.current = true;
       forceBottomUntilRef.current = Date.now() + ms;
       setShowScrollBottom(false);
+      setUnreadWhileUp(0);
       snapToBottom(false);
     },
     [snapToBottom]
@@ -255,11 +284,47 @@ export function App() {
     return () => clearInterval(timer);
   }, [isRecording]);
 
+  // Background silent auto-sync for Eitaa live user sessions
+  useEffect(() => {
+    if (session?.mode !== 'user') return;
+    const syncOnce = async () => {
+      if (document.visibilityState !== 'visible' || syncInFlightRef.current) return;
+      syncInFlightRef.current = true;
+      try {
+        const list = await invoke<ChatDialog[]>('get_dialogs');
+        const curId = activeIdRef.current;
+        let freshMsgs: ChatMessage[] | null = null;
+        if (curId) {
+          freshMsgs = await invoke<ChatMessage[]>('get_chat_history', { chatId: curId });
+        }
+        setDialogs(
+          list.map((d) => {
+            if (d.id === curId && freshMsgs) {
+              return { ...d, messages: freshMsgs, unread: 0 };
+            }
+            return d;
+          })
+        );
+      } catch {
+        // Silent background sync error; manual refresh reports errors
+      } finally {
+        syncInFlightRef.current = false;
+      }
+    };
+    const timer = setInterval(() => void syncOnce(), 8000);
+    return () => clearInterval(timer);
+  }, [session?.mode]);
+
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        if (lightbox) return setLightbox(null);
         if (contextMenu) return setContextMenu(null);
+        if (pendingUrl) return setPendingUrl(null);
         if (forwardMsg) return setForwardMsg(null);
+        if (showSettings) return setShowSettings(false);
+        if (showPrivacy) return setShowPrivacy(false);
+        if (showInfoPanel) return setShowInfoPanel(false);
         if (showNavDrawer) return setShowNavDrawer(false);
         if (showEmojis) return setShowEmojis(false);
         if (chatSearchOpen) {
@@ -273,11 +338,37 @@ export function App() {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f' && activeIdRef.current) {
         e.preventDefault();
         setChatSearchOpen(true);
+        setTimeout(() => chatSearchInputRef.current?.focus(), 20);
+      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        searchInputRef.current?.focus();
+      } else if (e.altKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
+        const list = sortedFilteredDialogsRef.current;
+        if (list.length > 0) {
+          e.preventDefault();
+          const curIdx = list.findIndex((d) => d.id === activeIdRef.current);
+          const step = e.key === 'ArrowDown' ? 1 : -1;
+          const nextIdx = curIdx < 0 ? 0 : (curIdx + step + list.length) % list.length;
+          void selectChatRef.current(list[nextIdx].id);
+        }
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [contextMenu, forwardMsg, showNavDrawer, showEmojis, chatSearchOpen, editingMsg, replyToMsg]);
+  }, [
+    lightbox,
+    contextMenu,
+    pendingUrl,
+    forwardMsg,
+    showSettings,
+    showPrivacy,
+    showInfoPanel,
+    showNavDrawer,
+    showEmojis,
+    chatSearchOpen,
+    editingMsg,
+    replyToMsg,
+  ]);
 
   const unreadByFolder = useMemo(() => {
     const map: Record<string, number> = { all: 0, private: 0, group: 0, channel: 0 };
@@ -306,6 +397,9 @@ export function App() {
     () => dialogs.find((d) => d.id === activeId) ?? sortedFilteredDialogs[0] ?? null,
     [dialogs, activeId, sortedFilteredDialogs]
   );
+  const sortedFilteredDialogsRef = useRef<ChatDialog[]>([]);
+  sortedFilteredDialogsRef.current = sortedFilteredDialogs;
+  const selectChatRef = useRef<(id: string) => Promise<void> | void>(() => {});
 
   const draft = activeChat ? drafts[activeChat.id] ?? '' : '';
 
@@ -401,6 +495,7 @@ export function App() {
     }
     setTimeout(() => composerRef.current?.focus(), 60);
   };
+  selectChatRef.current = selectChat;
 
   const openSavedMessages = () => {
     const saved = dialogs.find((d) => d.id === 'saved' || d.title.includes('ذخیره'));
@@ -479,6 +574,7 @@ export function App() {
     setShowEmojis(false);
     setReplyToMsg(null);
     setNewMsgIds((prev) => ({ ...prev, [tempId]: true }));
+    if (session?.prefs?.sound_enabled) playSubtlePop();
     lockBottomWindow(1200);
 
     setDialogs((prev) =>
@@ -527,6 +623,7 @@ export function App() {
         replyTo: null,
       });
       setNewMsgIds((prev) => ({ ...prev, [msg.id]: true }));
+      if (session?.prefs?.sound_enabled) playSubtlePop();
       setDialogs((prev) =>
         prev.map((d) =>
           d.id === activeChat.id
@@ -537,6 +634,51 @@ export function App() {
     } catch (err) {
       showToast(String(err));
     }
+  };
+
+  const uploadLocalFile = (file: File) => {
+    if (!activeChat) return;
+    if (file.size > 20 * 1024 * 1024) {
+      showToast('حداکثر حجم فایل ارسالی ۲۰ مگابایت است');
+      return;
+    }
+    const targetChatId = activeChat.id;
+    const caption = draft.trim();
+    const reader = new FileReader();
+    reader.onload = async () => {
+      const result = String(reader.result || '');
+      const base64Data = result.includes(',') ? result.split(',')[1] : result;
+      try {
+        showToast(`در حال ارسال ${file.name}...`);
+        lockBottomWindow(1500);
+        const msg = await invoke<ChatMessage>('send_eitaa_file', {
+          chatId: targetChatId,
+          fileName: file.name,
+          mimeType: file.type || 'application/octet-stream',
+          base64Data,
+          caption,
+        });
+        setCurrentDraft('');
+        setNewMsgIds((prev) => ({ ...prev, [msg.id]: true }));
+        if (session?.prefs?.sound_enabled) playSubtlePop();
+        setDialogs((prev) =>
+          prev.map((d) =>
+            d.id === targetChatId
+              ? { ...d, last_message: `📎 ${file.name}`, last_time: msg.time, messages: [...d.messages, msg] }
+              : d
+          )
+        );
+      } catch (err) {
+        showToast(String(err));
+      }
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const handleFileChosen = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (file) uploadLocalFile(file);
   };
 
   const handleReaction = async (messageId: string, emoji: string) => {
@@ -742,19 +884,18 @@ export function App() {
                   setContextMenu({ kind: 'dialog', x: e.clientX, y: e.clientY, dialog: d, isMuted });
                 }}
               >
-                <div
+                <PeerAvatar
+                  dialog={d}
                   className="avatar-circle tg-dialog-avatar"
-                  style={{ background: isSaved ? 'var(--tg-accent)' : d.avatar_color }}
-                >
-                  {isSaved ? <Bookmark size={20} color="#fff" /> : d.avatar_initials}
-                  {d.online && !isSaved && <span className="online-dot" />}
-                </div>
+                  isSaved={isSaved}
+                  showOnline
+                />
 
                 <div className="tg-dialog-body">
                   <div className="tg-dialog-top">
                     <span className="tg-dialog-name">
                       <span className="tg-dialog-name-text">{d.title}</span>
-                      {d.verified && <BadgeCheck size={14} className="tg-verified-icon" />}
+                      <PeerBadges dialog={d} iconSize={14} />
                       {isMuted && <BellOff size={12} className="tg-muted-icon" />}
                     </span>
                     <span className="tg-dialog-time-wrap">
@@ -793,7 +934,31 @@ export function App() {
         </div>
       </aside>
 
-      <main className={`tg-stage ${wallpaperClass}`} style={wallpaperStyle}>
+      <main
+        className={`tg-stage ${wallpaperClass}`}
+        style={wallpaperStyle}
+        onDragOver={(e) => {
+          if (activeChat && e.dataTransfer.types.includes('Files')) {
+            e.preventDefault();
+            setIsDragOver(true);
+          }
+        }}
+        onDragLeave={() => setIsDragOver(false)}
+        onDrop={(e) => {
+          e.preventDefault();
+          setIsDragOver(false);
+          const f = e.dataTransfer.files?.[0];
+          if (f && activeChat) uploadLocalFile(f);
+        }}
+      >
+        {isDragOver && (
+          <div className="tg-drop-overlay">
+            <div className="tg-drop-card">
+              <UploadCloud size={34} color="var(--tg-accent)" />
+              <span>فایل را اینجا رها کنید تا ارسال شود</span>
+            </div>
+          </div>
+        )}
         {activeChat ? (
           <>
             <header className="tg-chat-header">
@@ -802,20 +967,17 @@ export function App() {
                 onClick={() => setShowInfoPanel((v) => !v)}
                 title="کلیک برای مشاهده اطلاعات گفتگو"
               >
-                <div
+                <PeerAvatar
+                  dialog={activeChat}
                   className="avatar-circle"
-                  style={{
-                    width: 40,
-                    height: 40,
-                    background: activeChat.id === 'saved' ? 'var(--tg-accent)' : activeChat.avatar_color,
-                  }}
-                >
-                  {activeChat.id === 'saved' ? <Bookmark size={18} color="#fff" /> : activeChat.avatar_initials}
-                </div>
+                  size={40}
+                  iconSize={18}
+                  isSaved={activeChat.id === 'saved'}
+                />
                 <div style={{ minWidth: 0 }}>
                   <div className="tg-peer-title">
                     <span>{activeChat.title}</span>
-                    {activeChat.verified && <BadgeCheck size={15} color="var(--tg-accent)" />}
+                    <PeerBadges dialog={activeChat} iconSize={15} />
                   </div>
                   <div className="tg-peer-sub">
                     {activeChat.online ? <span className="tg-online-text">{activeChat.subtitle}</span> : activeChat.subtitle}
@@ -843,7 +1005,9 @@ export function App() {
                 <div className="tg-pinned-stripe" />
                 <div className="tg-pinned-content">
                   <div className="tg-pinned-label">پیام سنجاق‌شده</div>
-                  <div className="tg-pinned-text">{pinnedMessage.text}</div>
+                  <div className="tg-pinned-text">
+                    {pinnedMessage.text || pinnedMessage.media?.file_name || 'پیام رسانه‌ای'}
+                  </div>
                 </div>
                 <button
                   className="icon-btn"
@@ -862,6 +1026,7 @@ export function App() {
               <div className="tg-inchat-search">
                 <Search size={15} color="var(--text-muted)" />
                 <input
+                  ref={chatSearchInputRef}
                   placeholder="جستجو در پیام‌های این گفتگو..."
                   value={chatSearchQuery}
                   onChange={(e) => setChatSearchQuery(e.target.value)}
@@ -927,6 +1092,7 @@ export function App() {
                 const distFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
                 isAtBottomRef.current = distFromBottom < 48;
                 setShowScrollBottom(distFromBottom > 180);
+                if (distFromBottom < 48) setUnreadWhileUp(0);
               }}
             >
               <div ref={messagesColRef} className="tg-messages-col">
@@ -1001,7 +1167,16 @@ export function App() {
                           </div>
                         )}
 
-                        {voiceMatch ? (
+                        {m.media && (
+                          <MediaBubble
+                            media={m.media}
+                            autoLoad={session.prefs?.auto_load_media ?? true}
+                            onOpenLightbox={(src, name) => setLightbox({ src, name })}
+                            onToast={showToast}
+                          />
+                        )}
+
+                        {(voiceMatch || (m.is_voice && !m.media)) ? (
                           <div className={`voice-bar ${isPlaying ? 'playing' : ''}`}>
                             <button
                               type="button"
@@ -1021,13 +1196,15 @@ export function App() {
                                 <span key={i} className={isPlaying ? 'wave-active' : ''} style={{ height: h }} />
                               ))}
                             </div>
-                            <span style={{ fontSize: '0.72rem', color: 'var(--text-secondary)' }}>{voiceMatch[1]}</span>
+                            <span style={{ fontSize: '0.72rem', color: 'var(--text-secondary)' }}>
+                              {voiceMatch ? voiceMatch[1] : m.voice_duration || '0:15'}
+                            </span>
                           </div>
-                        ) : (
+                        ) : displayBody ? (
                           <div className="tg-msg-text">
                             {renderRichMessageText(displayBody, chatSearchQuery, handleOpenExternalLink)}
                           </div>
-                        )}
+                        ) : null}
 
                         <div className="tg-msg-meta">
                           {m.reactions.length > 0 && (
@@ -1113,9 +1290,11 @@ export function App() {
                 onClick={() => {
                   isAtBottomRef.current = true;
                   setShowScrollBottom(false);
+                  setUnreadWhileUp(0);
                   snapToBottom(true);
                 }}
               >
+                {unreadWhileUp > 0 && <span className="tg-scroll-badge">{unreadWhileUp}</span>}
                 <ArrowDown size={19} />
               </button>
             )}
@@ -1156,7 +1335,9 @@ export function App() {
                         {editingMsg ? 'ویرایش پیام' : `پاسخ به ${replyToMsg?.sender}`}
                       </div>
                       <div className="tg-composer-banner-text">
-                        {editingMsg ? editingMsg.text : replyToMsg?.text}
+                        {editingMsg
+                          ? editingMsg.text
+                          : replyToMsg?.text || replyToMsg?.media?.file_name || 'پیام رسانه‌ای'}
                       </div>
                     </div>
                     <button
@@ -1201,6 +1382,13 @@ export function App() {
                       placeholder="پیام..."
                       value={draft}
                       onChange={(e) => setCurrentDraft(e.target.value)}
+                      onPaste={(e) => {
+                        const file = e.clipboardData?.files?.[0];
+                        if (file) {
+                          e.preventDefault();
+                          uploadLocalFile(file);
+                        }
+                      }}
                       onKeyDown={(e) => {
                         if (e.key === 'Enter' && (session.prefs?.send_on_enter ?? true) && !e.shiftKey) {
                           e.preventDefault();
@@ -1216,9 +1404,15 @@ export function App() {
                         }
                       }}
                     />
-                    <button type="button" className="icon-btn" onClick={() => showToast('ارسال امن فایل')} title="پیوست">
+                    <button type="button" className="icon-btn" onClick={() => fileInputRef.current?.click()} title="پیوست فایل یا تصویر">
                       <Paperclip size={19} />
                     </button>
+                    <input
+                      ref={fileInputRef}
+                      type="file"
+                      style={{ display: 'none' }}
+                      onChange={handleFileChosen}
+                    />
                     {draft.trim() || editingMsg ? (
                       <button type="button" className="tg-action-fab send-mode" onClick={() => void submitMessage()}>
                         {editingMsg ? <Check size={19} /> : <Send size={18} />}
@@ -1289,7 +1483,7 @@ export function App() {
           composerRef.current?.focus();
         }}
         onCopy={(msg) => {
-          void navigator.clipboard.writeText(msg.text);
+          void navigator.clipboard.writeText(msg.text || msg.media?.file_name || '');
           showToast('متن پیام کپی شد');
         }}
         onPinMessage={(msg) => {
@@ -1357,6 +1551,25 @@ export function App() {
 
       {locked && (
         <LockScreen appName="ایتا" onUnlocked={() => setLocked(false)} onPanicWipe={() => void handleLogout()} />
+      )}
+
+      {lightbox && (
+        <div className="lightbox-backdrop" onClick={() => setLightbox(null)}>
+          <div className="lightbox-card" onClick={(e) => e.stopPropagation()}>
+            <div className="lightbox-bar">
+              <span>{lightbox.name}</span>
+              <div style={{ display: 'flex', gap: 8 }}>
+                <a href={lightbox.src} download={lightbox.name} className="icon-btn" style={{ color: '#fff' }}>
+                  <Download size={18} />
+                </a>
+                <button className="icon-btn" style={{ color: '#fff' }} onClick={() => setLightbox(null)}>
+                  <X size={18} />
+                </button>
+              </div>
+            </div>
+            <img src={lightbox.src} alt={lightbox.name} className="lightbox-img" />
+          </div>
+        </div>
       )}
 
       {toast && <div className="toast-banner">{toast}</div>}
