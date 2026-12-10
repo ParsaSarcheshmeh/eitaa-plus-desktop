@@ -258,7 +258,7 @@ impl EitaaEngine {
 
     pub async fn load_chat_history(&self, chat_id: &str) -> Result<Vec<ChatMessage>, String> {
         let mode = self.session.lock().await.mode.clone();
-        if mode != "user" {
+        if mode != "user" || !chat_id.contains(':') {
             let dialogs = self.dialogs.lock().await;
             return Ok(dialogs
                 .iter()
