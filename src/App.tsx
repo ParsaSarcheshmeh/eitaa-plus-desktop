@@ -39,6 +39,7 @@ import { NavDrawer } from './components/NavDrawer';
 import { PrivacyDrawer } from './components/PrivacyDrawer';
 import { SettingsModal } from './components/SettingsModal';
 import { TitleBar } from './components/TitleBar';
+import { computeWallpaperStyle } from './utils/proceduralWallpaper';
 import type { ChatDialog, ChatMessage, PrivacySnapshot, StoredSession } from './types';
 
 const FOLDERS = [
@@ -627,7 +628,8 @@ export function App() {
     );
   }
 
-  const wallpaperClass = `wallpaper-${session.prefs?.wallpaper || 'clean'}`;
+  const wallpaperClass = `wallpaper-${session.prefs?.wallpaper || 'doodles'}`;
+  const wallpaperStyle = computeWallpaperStyle(session.prefs, theme);
 
   return (
     <div className={`app-frame ${animClass} ${hoverClass} ${blurClass}`}>
@@ -756,7 +758,7 @@ export function App() {
         </div>
       </aside>
 
-      <main className={`tg-stage ${wallpaperClass}`}>
+      <main className={`tg-stage ${wallpaperClass}`} style={wallpaperStyle}>
         {activeChat ? (
           <>
             <header className="tg-chat-header">
