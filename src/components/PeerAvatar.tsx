@@ -45,7 +45,6 @@ function loadAvatarDataUrl(fileId: string, accessHash: string): Promise<string |
       avatarCache.set(key, url);
       return url;
     } catch {
-      avatarCache.set(key, null);
       return null;
     } finally {
       inflightRequests.delete(key);
