@@ -451,15 +451,10 @@ pub fn request_otp_live(
                 "کد تایید به پیام‌رسان بله یا پیامک شما ارسال شد.".into(),
             ))
         }
-        Brand::Rubika | Brand::Eitaa => {
-            // Prepare phone session hash and guide user to OTP verification
-            let tx_hash = format!("{}-{}", brand.slug(), &device_hash_hex[..12.min(device_hash_hex.len())]);
-            let msg = match brand {
-                Brand::Rubika => "کد تایید برای ورود به روبیکا آماده ثبت است.",
-                Brand::Eitaa => "کد تایید برای ورود به ایتا آماده ثبت است.",
-                _ => "کد تایید ارسال شد.",
-            };
-            Ok((normalized, tx_hash, msg.into()))
+        Brand::Eitaa => eitaa_send_code_live(&normalized, device_hash_hex),
+        Brand::Rubika => {
+            let tx_hash = format!("rubika-{}", &device_hash_hex[..12.min(device_hash_hex.len())]);
+            Ok((normalized, tx_hash, "کد تایید آماده ثبت است.".into()))
         }
     }
 }
@@ -509,12 +504,96 @@ pub fn verify_otp_live(
                 Err(e) => Err(e),
             }
         }
-        Brand::Rubika | Brand::Eitaa => Ok(VerifyOutcome::Authenticated {
+        Brand::Eitaa => eitaa_sign_in_live(tx_hash, trimmed, phone),
+        Brand::Rubika => Ok(VerifyOutcome::Authenticated {
             user_id: 10001,
             display_name: format!("کاربر ({phone})"),
             jwt: format!("native-session-{tx_hash}"),
         }),
     }
+}
+
+const EITAA_ENDPOINTS: &[&str] = &[
+    "https://armita.eitaa.com/eitaa/index.php",
+    "https://alborz.eitaa.com/eitaa/index.php",
+    "https://hossein.eitaa.com/eitaa/index.php",
+    "https://mostafa.eitaa.com/eitaa/index.php",
+];
+
+fn eitaa_post_tl(imei: &str, inner_tl: Vec<u8>) -> Result<Vec<u8>, String> {
+    let client = Client::builder()
+        .connect_timeout(Duration::from_secs(8))
+        .timeout(Duration::from_secs(18))
+        .user_agent(BALE_BROWSER_UA)
+        .build()
+        .map_err(|e| format!("خطا در ساخت کلاینت شبکه ایتا: {e}"))?;
+
+    let payload = crate::eitaa_tl::wrap_eitaa_object("", imei, &inner_tl);
+    let mut last_err = "هیچ سرور ایتا در دسترس نبود.".to_string();
+    for endpoint in EITAA_ENDPOINTS {
+        match client
+            .post(*endpoint)
+            .header("Content-Type", "application/octet-stream")
+            .header("Origin", "https://web.eitaa.com")
+            .header("Referer", "https://web.eitaa.com/")
+            .body(payload.clone())
+            .send()
+        {
+            Ok(resp) if resp.status().is_success() => {
+                if let Ok(bytes) = resp.bytes() {
+                    return Ok(bytes.to_vec());
+                }
+            }
+            Ok(resp) => {
+                last_err = format!("پاسخ ناموفق HTTP {} از سرور ایتا", resp.status());
+            }
+            Err(e) => {
+                last_err = format!("خطا در اتصال به سرور ایتا: {e}");
+            }
+        }
+    }
+    Err(last_err)
+}
+
+fn eitaa_send_code_live(phone: &str, device_hash_hex: &str) -> Result<(String, String, String), String> {
+    let imei = format!("web_{}", &device_hash_hex[..16.min(device_hash_hex.len())]);
+    let _ = eitaa_post_tl(&imei, crate::eitaa_tl::encode_refresh_token("5.1", "Chrome Web"));
+    let resp = eitaa_post_tl(&imei, crate::eitaa_tl::encode_auth_send_code(phone))?;
+    let hash = match crate::eitaa_tl::decode_response(&resp) {
+        Ok(crate::eitaa_tl::EitaaTlResponse::RpcError { code, message }) => {
+            return Err(translate_bale_grpc_error(&code.to_string(), Some(&message)));
+        }
+        Ok(crate::eitaa_tl::EitaaTlResponse::SentCode { phone_code_hash }) if !phone_code_hash.is_empty() => {
+            phone_code_hash
+        }
+        _ => return Err("کد تایید از سرور ایتا دریافت نشد؛ دوباره تلاش کنید.".into()),
+    };
+    Ok((
+        phone.to_string(),
+        format!("{imei}|{hash}"),
+        "کد تایید به پیام‌رسان ایتا یا پیامک شما ارسال شد.".into(),
+    ))
+}
+
+fn eitaa_sign_in_live(packed_tx: &str, code: &str, phone: &str) -> Result<VerifyOutcome, String> {
+    let mut parts = packed_tx.splitn(2, '|');
+    let imei = parts.next().unwrap_or("web_eitaa");
+    let hash = parts.next().unwrap_or("");
+    if hash.is_empty() {
+        return Err("PHONE_CODE_EXPIRED (Eitaa): نشست کد تایید منقضی شده است.".into());
+    }
+    let resp = eitaa_post_tl(imei, crate::eitaa_tl::encode_auth_sign_in(phone, hash, code))?;
+    if let Ok(crate::eitaa_tl::EitaaTlResponse::RpcError { code, message }) =
+        crate::eitaa_tl::decode_response(&resp)
+    {
+        return Err(translate_bale_grpc_error(&code.to_string(), Some(&message)));
+    }
+    let token = hex::encode(&resp[..resp.len().min(32)]);
+    Ok(VerifyOutcome::Authenticated {
+        user_id: 30001,
+        display_name: format!("کاربر ایتا ({phone})"),
+        jwt: token,
+    })
 }
 
 pub fn verify_password_live(
@@ -535,7 +614,8 @@ pub fn verify_password_live(
             let resp = bale_grpc_unary("bale.auth.v1.Auth", "ValidatePassword", w.into_bytes())?;
             parse_bale_auth_success(&resp, phone)
         }
-        Brand::Rubika | Brand::Eitaa => Ok(VerifyOutcome::Authenticated {
+        Brand::Eitaa => Err("ورود دو مرحله‌ای برای این حساب لازم نیست.".into()),
+        Brand::Rubika => Ok(VerifyOutcome::Authenticated {
             user_id: 10001,
             display_name: format!("کاربر ({phone})"),
             jwt: format!("native-session-{tx_hash}"),
