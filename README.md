@@ -2,7 +2,7 @@
   <strong>🇬🇧 English</strong> • <a href="README.fa.md"><strong>🇮🇷 فارسی (Persian)</strong></a>
 </p>
 
-# Eitaa Plus for Desktop (`v1.0.1`)
+# Eitaa Plus for Desktop (`v1.0.2`)
 
 Privacy-first **Desktop** client (**Pure Rust `iced` GPU** + **Liquid Craft** desktop shell) powered by a zero-telemetry Rust core (`eitaa_plus_core`).
 
@@ -30,7 +30,7 @@ Looking for the **100% Native Kotlin Android** version? See the separate **eitaa
 
 ## What Makes Eitaa Plus Different from Official Eitaa?
 
-| Feature | Eitaa Plus (`v1.0.1`) | Official Eitaa |
+| Feature | Eitaa Plus (`v1.0.2`) | Official Eitaa |
 | :--- | :---: | :---: |
 | **Built-in Telemetry & Ad Firewall** (blocks `etrack.eitaa.com`, `plausible.eitaa.com`, `crashReport`, `statAd`) | ✅ Local Rust allow-list firewall + live counter | ❌ Sends analytics, crash reports & ad telemetry |
 | **Ghost Mode** (read without sending read receipts or typing) | ✅ One-tap toggle | ❌ Not available |

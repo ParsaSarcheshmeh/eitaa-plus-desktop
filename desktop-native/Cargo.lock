@@ -988,7 +988,7 @@ checksum = "edf234dd1594d6dd434a8fb8cada51ddbbc593e40e4a01556a0b31c62da2775b"
 
 [[package]]
 name = "eitaa_plus_core"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "base64 0.22.1",
  "chrono",
@@ -1006,7 +1006,7 @@ dependencies = [
 
 [[package]]
 name = "eitaa_plus_desktop"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "eitaa_plus_core",
  "iced",
