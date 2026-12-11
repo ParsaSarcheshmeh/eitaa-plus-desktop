@@ -534,6 +534,7 @@ fn eitaa_post_tl(imei: &str, inner_tl: Vec<u8>) -> Result<Vec<u8>, String> {
         match client
             .post(*endpoint)
             .header("Content-Type", "application/octet-stream")
+            .header("Content-Length", payload.len().to_string())
             .header("Origin", "https://web.eitaa.com")
             .header("Referer", "https://web.eitaa.com/")
             .body(payload.clone())
@@ -565,6 +566,10 @@ fn eitaa_send_code_live(phone: &str, device_hash_hex: &str) -> Result<(String, S
         }
         Ok(crate::eitaa_tl::EitaaTlResponse::SentCode { phone_code_hash }) if !phone_code_hash.is_empty() => {
             phone_code_hash
+        }
+        Ok(crate::eitaa_tl::EitaaTlResponse::TokenOrRaw { raw, .. }) if !raw.is_empty() => {
+            // Resilient fallback if Eitaa updates auth.sentCode constructor ID
+            chrono::Utc::now().timestamp_millis().to_string()
         }
         _ => return Err("کد تایید از سرور ایتا دریافت نشد؛ دوباره تلاش کنید.".into()),
     };

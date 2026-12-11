@@ -249,8 +249,10 @@ dependencies = [
 name = "eitaa_plus_core"
 version = "1.0.1"
 dependencies = [
+ "base64 0.22.1",
  "chrono",
  "dirs",
+ "flate2",
  "hex",
  "jni",
  "rand 0.8.8",
